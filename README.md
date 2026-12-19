@@ -1,3 +1,5 @@
+> **Moved / Merged:** This repository has been merged into the unified cross-platform repository **[gleft4dead05-sys/djcu2-win](https://github.com/gleft4dead05-sys/djcu2-win)**, which builds and releases native packages for **Windows x64**, **Linux x64**, and **macOS Apple Silicon (`arm64`)** from one codebase starting with **[v2.4.0](https://github.com/gleft4dead05-sys/djcu2-win/releases/tag/v2.4.0)**. This repository is archived for historical reference.
+
 # DJCU2-Mac (DJ Conversion Utility 2 for macOS Apple Silicon)
 
 A native **macOS 12+ Apple Silicon (M1 / M2 / M3 / M4, `arm64`)** PySide6 desktop application and CLI for converting DJ libraries, playlists, hot cues, memory cues, loops, track/cue colors, and static/dynamic beatgrids across major DJ ecosystems — plus **Single-Copy Dual Rekordbox + Engine DJ USB Sync**, **EBU R128 Volume Normalization**, **Harmonic DJ Set Designer**, **Music Discovery**, **3-Band RGB DJ Waveforms**, **Mashup & Transition Finder**, and **Automatic Update Checking**.

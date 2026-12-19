@@ -450,7 +450,7 @@ def test_macos_arm64_spec_build_script_and_ci_workflow() -> None:
     assert "hdiutil create" in script_src
 
     ci_src = ci_workflow.read_text(encoding="utf-8")
-    assert "macos-14" in ci_src
+    assert "macos-15" in ci_src
     assert "arm64" in ci_src
     assert "build_macos_arm64.sh" in ci_src
 

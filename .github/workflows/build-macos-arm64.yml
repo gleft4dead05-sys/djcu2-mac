@@ -15,7 +15,7 @@ permissions:
 jobs:
   build-macos-arm64:
     name: macOS Apple Silicon (arm64) Test & Package
-    runs-on: macos-14
+    runs-on: macos-15
 
     steps:
       - name: Checkout repository

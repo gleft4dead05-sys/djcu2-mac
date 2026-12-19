@@ -10,6 +10,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import GEOB, ID3, TIT2, TPE1
 import pytest
 
+from djcu2.adapters import base as adapter_base
 from djcu2.adapters.djay_itunes import DjayProAdapter
 from djcu2.adapters.serato import (
     SeratoAdapter,
@@ -17,9 +18,11 @@ from djcu2.adapters.serato import (
     decode_markers2,
     decode_markers_legacy,
     decode_serato_b64,
+    decode_serato_path,
     encode_beatgrid,
     encode_markers2,
     encode_markers_legacy,
+    encode_serato_path,
 )
 from djcu2.adapters.virtualdj import VirtualDJAdapter
 from djcu2.core.model import (
@@ -388,11 +391,25 @@ def test_serato_dry_run_and_incremental_merge(tmp_path: Path):
 def test_serato_detect_default_paths_isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     fake_serato = tmp_path / "Music" / "_Serato_"
     fake_serato.mkdir(parents=True)
+    fake_vols = tmp_path / "Volumes"
+    usb_serato = fake_vols / "DJ_USB" / "_Serato_"
+    usb_serato.mkdir(parents=True)
+    (fake_vols / ".Trashes").mkdir(parents=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setattr(adapter_base, "DEFAULT_VOLUMES_ROOT", fake_vols)
 
     detected = SeratoAdapter().detect_default_paths()
     assert str(fake_serato) in detected
+    assert str(usb_serato) in detected
+
+    # macOS POSIX path encoding/decoding (boot volume and external /Volumes mount)
+    assert encode_serato_path("/Users/dj/Music/House/track.mp3") == "Users/dj/Music/House/track.mp3"
+    assert decode_serato_path("Users/dj/Music/House/track.mp3") == "/Users/dj/Music/House/track.mp3"
+    usb_dir = Path("/Volumes/DJ_USB/_Serato_")
+    assert encode_serato_path("/Volumes/DJ_USB/Music/track.mp3", usb_dir) == "Music/track.mp3"
+    assert decode_serato_path("Music/track.mp3", usb_dir) == "/Volumes/DJ_USB/Music/track.mp3"
+    assert encode_serato_path(r"C:\Music\track.mp3") == r"C:\Music\track.mp3"
+    assert decode_serato_path(r"C:\Music\track.mp3") == r"C:\Music\track.mp3"
 
 
 # ---------------------------------------------------------------------------
@@ -480,14 +497,19 @@ def test_virtualdj_dry_run_and_incremental_merge(tmp_path: Path):
 
 
 def test_virtualdj_detect_default_paths_isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    fake_vdj = tmp_path / "Documents" / "VirtualDJ"
-    fake_vdj.mkdir(parents=True)
-    (fake_vdj / "database.xml").write_text("<VirtualDJ_Database />", encoding="utf-8")
+    app_support_vdj = tmp_path / "Library" / "Application Support" / "VirtualDJ"
+    app_support_vdj.mkdir(parents=True)
+    (app_support_vdj / "database.xml").write_text("<VirtualDJ_Database />", encoding="utf-8")
+    docs_vdj = tmp_path / "Documents" / "VirtualDJ"
+    docs_vdj.mkdir(parents=True)
+    (docs_vdj / "database.xml").write_text("<VirtualDJ_Database />", encoding="utf-8")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
 
-    detected = VirtualDJAdapter().detect_default_paths()
-    assert str(fake_vdj) in detected
+    adapter = VirtualDJAdapter()
+    detected = adapter.detect_default_paths()
+    assert str(app_support_vdj) in detected
+    assert str(docs_vdj) in detected
+    assert adapter.default_export_path() == str(app_support_vdj)
 
 
 def test_serato_legacy_only_mp3_and_option_filters(tmp_path: Path):

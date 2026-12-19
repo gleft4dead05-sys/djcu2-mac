@@ -1,4 +1,4 @@
-"""Unit and CLI tests for DJCU2-Win automatic update checking & verified downloads."""
+"""Unit and CLI tests for DJCU2-Mac automatic update checking & verified downloads."""
 
 from __future__ import annotations
 
@@ -14,17 +14,20 @@ import pytest
 
 from djcu2 import cli
 from djcu2.core.updater import (
+    DEFAULT_GITHUB_REPO,
     UpdateAsset,
     UpdateCheckResult,
     UpdateSettings,
     UpdateStatus,
     check_for_updates,
+    default_update_settings_path,
     download_update_asset,
     is_newer_version,
     is_safe_http_url,
     load_update_settings,
     parse_version,
     save_update_settings,
+    select_preferred_macos_asset,
     should_auto_check,
 )
 
@@ -61,9 +64,38 @@ def test_semver_parsing_and_ordering() -> None:
     assert parsed == sorted(parsed)
 
     # +build metadata does not affect precedence
-    assert parse_version("2.1.0+win.x64") == parse_version("2.1.0")
+    assert parse_version("2.1.0+macos.arm64") == parse_version("2.1.0")
     assert not is_newer_version("not-a-version", "2.0.0")
     assert not is_newer_version("2.1.0", "invalid")
+
+    assert DEFAULT_GITHUB_REPO == "gleft4dead05-sys/djcu2-mac"
+    assert default_update_settings_path() == (
+        Path.home() / "Library" / "Application Support" / "DJCU2-Mac" / "update_settings.json"
+    )
+
+
+def test_select_preferred_macos_asset_ranking() -> None:
+    dmg_macos_arm64 = UpdateAsset("DJCU2-Mac-v2.3.0-macos-arm64.dmg", "https://example.com/1")
+    dmg_arm64 = UpdateAsset("DJCU2-Mac-v2.3.0-arm64.dmg", "https://example.com/2")
+    zip_macos_arm64 = UpdateAsset("DJCU2-Mac-v2.3.0-macos-arm64.zip", "https://example.com/3")
+    zip_arm64 = UpdateAsset("DJCU2-Mac-v2.3.0-arm64.zip", "https://example.com/4")
+    dmg_universal = UpdateAsset("DJCU2-Mac-v2.3.0-universal.dmg", "https://example.com/5")
+    pkg_installer = UpdateAsset("DJCU2-Mac-v2.3.0.pkg", "https://example.com/6")
+    zip_macos = UpdateAsset("DJCU2-Mac-v2.3.0-macos.zip", "https://example.com/7")
+    zip_generic = UpdateAsset("DJCU2-Mac-v2.3.0.zip", "https://example.com/8")
+    tarball = UpdateAsset("DJCU2-Mac-v2.3.0.tar.gz", "https://example.com/9")
+    sha_sidecar = UpdateAsset("DJCU2-Mac-v2.3.0-macos-arm64.dmg.sha256", "https://example.com/10")
+
+    assert select_preferred_macos_asset([sha_sidecar, tarball, zip_generic, dmg_arm64, dmg_macos_arm64]) == dmg_macos_arm64
+    assert select_preferred_macos_asset([zip_macos_arm64, dmg_arm64]) == dmg_arm64
+    assert select_preferred_macos_asset([zip_arm64, zip_macos_arm64]) == zip_macos_arm64
+    assert select_preferred_macos_asset([dmg_universal, zip_arm64]) == zip_arm64
+    assert select_preferred_macos_asset([pkg_installer, dmg_universal]) == dmg_universal
+    assert select_preferred_macos_asset([zip_macos, pkg_installer]) == pkg_installer
+    assert select_preferred_macos_asset([zip_generic, zip_macos]) == zip_macos
+    assert select_preferred_macos_asset([tarball, zip_generic]) == zip_generic
+    assert select_preferred_macos_asset([sha_sidecar, tarball]) == tarball
+    assert select_preferred_macos_asset([sha_sidecar]) is None
 
 
 def test_update_settings_persistence_and_interval_throttling(tmp_path: Path) -> None:
@@ -108,57 +140,57 @@ def test_check_for_updates_github_release_and_preferred_asset() -> None:
     def fake_get(url: str, timeout: float):
         assert url.endswith("/releases/latest")
         return {
-            "tag_name": "v2.2.0",
-            "name": "DJCU2-Win 2.2.0",
-            "body": "## Highlights\n- Faster Rekordbox USB export",
-            "html_url": "https://github.com/gleft4dead05-sys/djcu2-win/releases/tag/v2.2.0",
+            "tag_name": "v2.3.0",
+            "name": "DJCU2-Mac 2.3.0",
+            "body": "## Highlights\n- Native Apple Silicon arm64 DMG release",
+            "html_url": "https://github.com/gleft4dead05-sys/djcu2-mac/releases/tag/v2.3.0",
             "published_at": "2026-12-20T10:00:00Z",
             "prerelease": False,
             "assets": [
                 {
-                    "name": "DJCU2-Win-v2.2.0-Setup.exe",
-                    "browser_download_url": "https://example.com/DJCU2-Win-v2.2.0-Setup.exe",
-                    "size": 50_000_000,
-                },
-                {
-                    "name": "DJCU2-Win-v2.2.0-win-x64.zip",
-                    "browser_download_url": "https://example.com/DJCU2-Win-v2.2.0-win-x64.zip",
+                    "name": "DJCU2-Mac-v2.3.0-macos-arm64.zip",
+                    "browser_download_url": "https://example.com/DJCU2-Mac-v2.3.0-macos-arm64.zip",
                     "size": 45_000_000,
                 },
                 {
-                    "name": "DJCU2-Win-v2.2.0-win-x64.zip.sha256",
-                    "browser_download_url": "https://example.com/DJCU2-Win-v2.2.0-win-x64.zip.sha256",
+                    "name": "DJCU2-Mac-v2.3.0-macos-arm64.dmg",
+                    "browser_download_url": "https://example.com/DJCU2-Mac-v2.3.0-macos-arm64.dmg",
+                    "size": 50_000_000,
+                },
+                {
+                    "name": "DJCU2-Mac-v2.3.0-macos-arm64.dmg.sha256",
+                    "browser_download_url": "https://example.com/DJCU2-Mac-v2.3.0-macos-arm64.dmg.sha256",
                     "size": 120,
                 },
             ],
         }
 
-    res = check_for_updates(current_version="2.0.0", http_get_json=fake_get)
+    res = check_for_updates(current_version="2.2.1", http_get_json=fake_get)
     assert res.status == UpdateStatus.UPDATE_AVAILABLE
     assert res.update_available is True
-    assert res.latest_version == "2.2.0"
+    assert res.latest_version == "2.3.0"
     assert not res.is_skipped
     assert res.preferred_asset is not None
-    assert res.preferred_asset.name == "DJCU2-Win-v2.2.0-win-x64.zip"
-    assert res.preferred_asset.sha256_url == "https://example.com/DJCU2-Win-v2.2.0-win-x64.zip.sha256"
+    assert res.preferred_asset.name == "DJCU2-Mac-v2.3.0-macos-arm64.dmg"
+    assert res.preferred_asset.sha256_url == "https://example.com/DJCU2-Mac-v2.3.0-macos-arm64.dmg.sha256"
     # .sha256 sidecar excluded from primary asset list
     assert len(res.assets) == 2
 
     # Skipped version matching
     res_skip = check_for_updates(
-        current_version="2.0.0",
-        skipped_version="v2.2.0",
+        current_version="2.2.1",
+        skipped_version="v2.3.0",
         http_get_json=fake_get,
     )
     assert res_skip.update_available is True
     assert res_skip.is_skipped is True
 
     # Already up to date
-    res_cur = check_for_updates(current_version="2.2.0", http_get_json=fake_get)
+    res_cur = check_for_updates(current_version="2.3.0", http_get_json=fake_get)
     assert res_cur.status == UpdateStatus.UP_TO_DATE
     assert not res_cur.update_available
 
-    res_dev = check_for_updates(current_version="2.3.0-alpha.1", http_get_json=fake_get)
+    res_dev = check_for_updates(current_version="2.4.0-alpha.1", http_get_json=fake_get)
     assert res_dev.status == UpdateStatus.UP_TO_DATE
 
 
@@ -170,21 +202,21 @@ def test_check_for_updates_prereleases_and_tags_fallback() -> None:
                 "tag_name": "v2.0.0",
                 "draft": False,
                 "prerelease": False,
-                "html_url": "https://github.com/gleft4dead05-sys/djcu2-win/releases/tag/v2.0.0",
+                "html_url": "https://github.com/gleft4dead05-sys/djcu2-mac/releases/tag/v2.0.0",
                 "assets": [],
             },
             {
                 "tag_name": "v2.3.0-rc.2",
                 "draft": False,
                 "prerelease": True,
-                "html_url": "https://github.com/gleft4dead05-sys/djcu2-win/releases/tag/v2.3.0-rc.2",
+                "html_url": "https://github.com/gleft4dead05-sys/djcu2-mac/releases/tag/v2.3.0-rc.2",
                 "assets": [],
             },
             {
                 "tag_name": "v2.4.0-alpha.1",
                 "draft": True,
                 "prerelease": True,
-                "html_url": "https://github.com/gleft4dead05-sys/djcu2-win/releases/tag/v2.4.0-alpha.1",
+                "html_url": "https://github.com/gleft4dead05-sys/djcu2-mac/releases/tag/v2.4.0-alpha.1",
                 "assets": [],
             },
         ]
@@ -225,24 +257,24 @@ def test_check_for_updates_custom_manifest_and_errors() -> None:
         assert url == "https://updates.example.com/djcu2.json"
         return {
             "version": "2.5.0",
-            "release_name": "DJCU2-Win v2.5.0",
+            "release_name": "DJCU2-Mac v2.5.0",
             "release_notes": "Custom manifest update notes.",
-            "release_url": "file:///C:/unsafe/local/file",  # must be stripped
-            "download_url": "https://updates.example.com/DJCU2-Win-v2.5.0-win-x64.zip",
+            "release_url": "file:///Users/dj/unsafe/local/file",  # must be stripped
+            "download_url": "https://updates.example.com/DJCU2-Mac-v2.5.0-macos-arm64.dmg",
             "size_bytes": 12345,
         }
 
     res = check_for_updates(
-        current_version="2.0.0",
+        current_version="2.2.1",
         manifest_url="https://updates.example.com/djcu2.json",
         http_get_json=fake_manifest,
     )
     assert res.status == UpdateStatus.UPDATE_AVAILABLE
     assert res.source == "custom_manifest"
     assert res.release_url == ""
-    assert not is_safe_http_url("file:///C:/temp/a.zip")
+    assert not is_safe_http_url("file:///tmp/a.dmg")
     assert res.preferred_asset is not None
-    assert res.preferred_asset.name == "DJCU2-Win-v2.5.0-win-x64.zip"
+    assert res.preferred_asset.name == "DJCU2-Mac-v2.5.0-macos-arm64.dmg"
 
     # Network failure returns ERROR cleanly
     def fake_error(url: str, timeout: float):
@@ -254,13 +286,13 @@ def test_check_for_updates_custom_manifest_and_errors() -> None:
 
 
 def test_download_update_asset_sha256_verify_mismatch_and_cancel(tmp_path: Path) -> None:
-    payload = b"PK\x03\x04DJCU2-WIN-TEST-ARCHIVE" * 100
+    payload = b"kolyDJCU2-MAC-TEST-DMG-IMAGE" * 100
     good_sha = hashlib.sha256(payload).hexdigest()
     asset = UpdateAsset(
-        name="DJCU2-Win-v2.2.0-win-x64.zip",
-        download_url="https://example.com/DJCU2-Win-v2.2.0-win-x64.zip",
+        name="DJCU2-Mac-v2.3.0-macos-arm64.dmg",
+        download_url="https://example.com/DJCU2-Mac-v2.3.0-macos-arm64.dmg",
         size_bytes=len(payload),
-        sha256_url="https://example.com/DJCU2-Win-v2.2.0-win-x64.zip.sha256",
+        sha256_url="https://example.com/DJCU2-Mac-v2.3.0-macos-arm64.dmg.sha256",
     )
 
     progress_events: list[tuple[int, int]] = []
@@ -320,13 +352,13 @@ def test_cli_update_check_and_auto_check_toggle(
 
     fake_result = UpdateCheckResult(
         status=UpdateStatus.UPDATE_AVAILABLE,
-        current_version="2.0.0",
+        current_version="2.2.1",
         latest_version="2.9.0",
-        release_name="DJCU2-Win 2.9.0",
-        release_url="https://github.com/gleft4dead05-sys/djcu2-win/releases/tag/v2.9.0",
+        release_name="DJCU2-Mac 2.9.0",
+        release_url="https://github.com/gleft4dead05-sys/djcu2-mac/releases/tag/v2.9.0",
         preferred_asset=UpdateAsset(
-            name="DJCU2-Win-v2.9.0-win-x64.zip",
-            download_url="https://example.com/DJCU2-Win-v2.9.0-win-x64.zip",
+            name="DJCU2-Mac-v2.9.0-macos-arm64.dmg",
+            download_url="https://example.com/DJCU2-Mac-v2.9.0-macos-arm64.dmg",
             size_bytes=123,
         ),
     )
@@ -342,19 +374,19 @@ def test_cli_update_check_and_auto_check_toggle(
 
 _SAMPLE_ATOM_FEED = """<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
-  <title>Release notes from djcu2-win</title>
+  <title>Release notes from djcu2-mac</title>
   <entry>
-    <id>tag:github.com,2008:Repository/12345/v2.3.0-rc.1</id>
+    <id>tag:github.com,2008:Repository/12345/v2.4.0-rc.1</id>
     <updated>2026-12-22T12:00:00Z</updated>
-    <link rel="alternate" type="text/html" href="https://github.com/gleft4dead05-sys/djcu2-win/releases/tag/v2.3.0-rc.1"/>
-    <title>DJCU2-Win v2.3.0-rc.1</title>
+    <link rel="alternate" type="text/html" href="https://github.com/gleft4dead05-sys/djcu2-mac/releases/tag/v2.4.0-rc.1"/>
+    <title>DJCU2-Mac v2.4.0-rc.1</title>
     <content type="html">&lt;p&gt;Preview build notes.&lt;/p&gt;</content>
   </entry>
   <entry>
-    <id>tag:github.com,2008:Repository/12345/v2.2.0</id>
+    <id>tag:github.com,2008:Repository/12345/v2.3.0</id>
     <updated>2026-12-18T18:09:59Z</updated>
-    <link rel="alternate" type="text/html" href="https://github.com/gleft4dead05-sys/djcu2-win/releases/tag/v2.2.0"/>
-    <title>DJCU2-Win v2.2.0</title>
+    <link rel="alternate" type="text/html" href="https://github.com/gleft4dead05-sys/djcu2-mac/releases/tag/v2.3.0"/>
+    <title>DJCU2-Mac v2.3.0</title>
     <content type="html">&lt;h2&gt;Added&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Mashup &amp;amp; Transition Finder&lt;/li&gt;&lt;/ul&gt;</content>
   </entry>
 </feed>
@@ -362,8 +394,8 @@ _SAMPLE_ATOM_FEED = """<?xml version="1.0" encoding="UTF-8"?>
 
 _SAMPLE_EXPANDED_ASSETS = """
 <ul>
-  <li><a href="/gleft4dead05-sys/djcu2-win/releases/download/v2.2.0/DJCU2-Win-v2.2.0-win-x64.zip">zip</a></li>
-  <li><a href="/gleft4dead05-sys/djcu2-win/releases/download/v2.2.0/DJCU2-Win-v2.2.0-win-x64.zip.sha256">sha</a></li>
+  <li><a href="/gleft4dead05-sys/djcu2-mac/releases/download/v2.3.0/DJCU2-Mac-v2.3.0-macos-arm64.dmg">dmg</a></li>
+  <li><a href="/gleft4dead05-sys/djcu2-mac/releases/download/v2.3.0/DJCU2-Mac-v2.3.0-macos-arm64.dmg.sha256">sha</a></li>
 </ul>
 """
 
@@ -376,31 +408,31 @@ def test_check_for_updates_github_atom_feed_and_expanded_assets() -> None:
             return _SAMPLE_EXPANDED_ASSETS
         raise AssertionError(f"Unexpected URL: {url}")
 
-    # Stable check ignores v2.3.0-rc.1 and picks v2.2.0 + parses assets & notes
+    # Stable check ignores v2.4.0-rc.1 and picks v2.3.0 + parses assets & notes
     res = check_for_updates(
-        current_version="2.0.0",
+        current_version="2.2.1",
         include_prereleases=False,
         http_get_text=fake_get_text,
     )
     assert res.status == UpdateStatus.UPDATE_AVAILABLE
-    assert res.latest_version == "2.2.0"
+    assert res.latest_version == "2.3.0"
     assert res.source == "github_releases_feed"
     assert "Mashup & Transition Finder" in res.release_notes
     assert res.preferred_asset is not None
-    assert res.preferred_asset.name == "DJCU2-Win-v2.2.0-win-x64.zip"
+    assert res.preferred_asset.name == "DJCU2-Mac-v2.3.0-macos-arm64.dmg"
     assert res.preferred_asset.sha256_url == (
-        "https://github.com/gleft4dead05-sys/djcu2-win/releases/download/v2.2.0/"
-        "DJCU2-Win-v2.2.0-win-x64.zip.sha256"
+        "https://github.com/gleft4dead05-sys/djcu2-mac/releases/download/v2.3.0/"
+        "DJCU2-Mac-v2.3.0-macos-arm64.dmg.sha256"
     )
 
-    # Pre-release check picks v2.3.0-rc.1
+    # Pre-release check picks v2.4.0-rc.1
     res_pre = check_for_updates(
-        current_version="2.2.0",
+        current_version="2.3.0",
         include_prereleases=True,
         http_get_text=fake_get_text,
     )
     assert res_pre.status == UpdateStatus.UPDATE_AVAILABLE
-    assert res_pre.latest_version == "2.3.0-rc.1"
+    assert res_pre.latest_version == "2.4.0-rc.1"
     assert res_pre.is_prerelease is True
 
 
@@ -416,12 +448,12 @@ def test_check_for_updates_403_rate_limit_falls_back_to_atom_feed() -> None:
         raise AssertionError(f"Unexpected URL: {url}")
 
     res = check_for_updates(
-        current_version="2.0.0",
+        current_version="2.2.1",
         http_get_json=fake_rate_limited_json,
         http_get_text=fake_get_text,
     )
     assert res.status == UpdateStatus.UPDATE_AVAILABLE
-    assert res.latest_version == "2.2.0"
+    assert res.latest_version == "2.3.0"
     assert res.source == "github_releases_feed"
     assert res.preferred_asset is not None
-    assert res.preferred_asset.name == "DJCU2-Win-v2.2.0-win-x64.zip"
+    assert res.preferred_asset.name == "DJCU2-Mac-v2.3.0-macos-arm64.dmg"

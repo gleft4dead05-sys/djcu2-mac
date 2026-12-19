@@ -76,7 +76,7 @@ from djcu2.core.set_designer import (
 from djcu2.core.translate import normalize_key
 from djcu2.gui.audio_preview import AudioPreviewBar
 from djcu2.gui.set_timeline import RATING_COLORS, SetTimelineWidget
-from djcu2.gui.theme import COLORS, apply_dark_title_bar
+from djcu2.gui.theme import COLORS, apply_macos_appearance
 from djcu2.gui.widgets import ConversionReportDialog, format_ms_short, make_badge
 from djcu2.gui.worker import SetExportWorker
 
@@ -121,7 +121,7 @@ class ExportSetLibraryDialog(QDialog):
         self.setWindowTitle("Export Set to DJ Library")
         self.resize(540, 220)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        apply_dark_title_bar(self)
+        apply_macos_appearance(self)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -216,7 +216,7 @@ class WriteSetToAppsDialog(QDialog):
         self.setWindowTitle("Write Set as New Playlist to DJ Apps")
         self.resize(740, 560)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        apply_dark_title_bar(self)
+        apply_macos_appearance(self)
 
         self.dry_run_requested: bool = False
         self.app_rows: dict[FormatId, dict] = {}
@@ -322,6 +322,9 @@ class WriteSetToAppsDialog(QDialog):
         self.embed_cues_chk.setChecked(True)
         self.backup_chk = QCheckBox("Auto-backup existing DJ libraries before writing")
         self.backup_chk.setChecked(True)
+        self.backup_chk.setToolTip(
+            "Creates timestamped snapshots under ~/Library/Application Support/DJCU2-Mac/backups"
+        )
 
         opts_layout.addWidget(self.merge_chk)
         opts_layout.addWidget(self.unique_name_chk)

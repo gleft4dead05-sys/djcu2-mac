@@ -1,10 +1,11 @@
-"""Custom PySide6 studio widgets and dialogs for DJCU2-Win."""
+"""Custom PySide6 studio widgets and dialogs for DJCU2-Mac."""
 
 from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
+import sys
 from typing import Any, Optional
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
@@ -43,8 +44,10 @@ from djcu2.core.model import (
     Track,
 )
 from djcu2.core.waveform import WaveformData
-from djcu2.gui.theme import COLORS, apply_dark_title_bar
+from djcu2.gui.theme import COLORS, apply_macos_appearance
 from djcu2.gui.waveform_widget import WAVEFORM_COLOR_MODES, paint_waveform_bars
+
+_UI_FONT_FAMILY = "SF Pro Text" if sys.platform == "darwin" else "Segoe UI"
 
 DEFAULT_HOT_CUE_COLORS = [
     "#EF4444",  # Pad 1 - Red
@@ -453,7 +456,7 @@ class CueTimelineWidget(QWidget):
         duration = self._effective_duration_ms()
 
         # Draw ruler ticks along top
-        painter.setFont(QFont("Segoe UI", 8))
+        painter.setFont(QFont(_UI_FONT_FAMILY, 8))
         step_ms = 30_000.0 if duration <= 300_000 else 60_000.0
         t = 0.0
         while t <= duration:
@@ -573,9 +576,9 @@ class CueTimelineWidget(QWidget):
                 tag = "G"
             if tag:
                 painter.setPen(QColor("#090C10"))
-                painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+                painter.setFont(QFont(_UI_FONT_FAMILY, 7, QFont.Weight.Bold))
                 painter.drawText(QRectF(x - 6, y_flag, 14, 13), Qt.AlignmentFlag.AlignCenter, tag)
-                painter.setFont(QFont("Segoe UI", 8))
+                painter.setFont(QFont(_UI_FONT_FAMILY, 8))
 
         painter.end()
 
@@ -722,13 +725,14 @@ class PathRemapDialog(QDialog):
         self.setWindowTitle("Path Remap Rules")
         self.resize(620, 360)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        apply_dark_title_bar(self)
+        apply_macos_appearance(self)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
 
         info = QLabel(
-            "Map source audio path prefixes (e.g. macOS /Users/dj/Music) to target Windows paths (e.g. D:\\DJMusic)."
+            "Map source audio path prefixes (e.g. /Users/dj/Music or D:\\DJMusic) "
+            "to target macOS paths (e.g. /Volumes/DJ_USB/Music or /Users/dj/Music)."
         )
         info.setWordWrap(True)
         info.setObjectName("MutedLabel")
@@ -745,11 +749,11 @@ class PathRemapDialog(QDialog):
 
         btn_row = QHBoxLayout()
         add_btn = QPushButton("Add Rule")
-        add_btn.clicked.connect(lambda: self._append_row("/Users/dj/Music", "D:\\DJMusic"))
+        add_btn.clicked.connect(lambda: self._append_row("/Users/dj/Music", "/Volumes/DJ_USB/Music"))
         remove_btn = QPushButton("Remove Selected")
         remove_btn.clicked.connect(self._remove_selected)
-        preset_btn = QPushButton("Preset: macOS -> Windows")
-        preset_btn.clicked.connect(lambda: self._append_row("/Volumes/DJDrive/Music", "E:\\Music"))
+        preset_btn = QPushButton("Preset: Windows -> macOS")
+        preset_btn.clicked.connect(lambda: self._append_row("D:\\DJMusic", "/Users/dj/Music"))
         btn_row.addWidget(add_btn)
         btn_row.addWidget(remove_btn)
         btn_row.addWidget(preset_btn)
@@ -800,13 +804,17 @@ class BackupManagerDialog(QDialog):
         self.setWindowTitle("Backup Manager")
         self.resize(780, 440)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        apply_dark_title_bar(self)
+        apply_macos_appearance(self)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
 
         root_dir = getattr(backup_manager, "backup_root", getattr(backup_manager, "backup_dir", ""))
-        self.dir_label = QLabel(f"Backup Directory: {root_dir}")
+        display_root = str(root_dir) if root_dir else "~/Library/Application Support/DJCU2-Mac/backups"
+        self.dir_label = QLabel(f"Backup Directory: {display_root}")
+        self.dir_label.setToolTip(
+            "Default macOS backup root: ~/Library/Application Support/DJCU2-Mac/backups"
+        )
         self.dir_label.setObjectName("MutedLabel")
         layout.addWidget(self.dir_label)
 
@@ -923,7 +931,7 @@ class ConversionReportDialog(QDialog):
         self.resize(1020, 580)
         self.setAutoFillBackground(True)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        apply_dark_title_bar(self)
+        apply_macos_appearance(self)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)

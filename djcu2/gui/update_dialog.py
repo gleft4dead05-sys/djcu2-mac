@@ -33,7 +33,7 @@ from djcu2.core.updater import (
     is_safe_http_url,
     save_update_settings,
 )
-from djcu2.gui.theme import COLORS, apply_dark_title_bar
+from djcu2.gui.theme import COLORS, apply_macos_appearance
 from djcu2.gui.widgets import make_badge
 from djcu2.gui.worker import UpdateDownloadWorker
 
@@ -76,7 +76,7 @@ def _set_badge_tone(label: QLabel, text: str, tone: str) -> None:
 
 
 class UpdateBannerWidget(QFrame):
-    """Non-intrusive top banner shown when a newer DJCU2-Win version is available."""
+    """Non-intrusive top banner shown when a newer DJCU2-Mac version is available."""
 
     view_details_requested = Signal()
     open_release_requested = Signal(str)
@@ -198,11 +198,11 @@ class UpdateDialog(QDialog):
 
         self._build_ui()
         self._sync_prefs_from_settings()
-        apply_dark_title_bar(self)
+        apply_macos_appearance(self)
 
     def showEvent(self, event: object) -> None:
         super().showEvent(event)  # type: ignore[arg-type]
-        apply_dark_title_bar(self)
+        apply_macos_appearance(self)
 
     def closeEvent(self, event: object) -> None:
         if self._download_worker is not None and self._download_worker.isRunning():
@@ -275,7 +275,7 @@ class UpdateDialog(QDialog):
         self.download_status_label.setStyleSheet("color: #CBD5E1;")
         dl_top.addWidget(self.download_status_label, 1)
 
-        self.open_folder_btn = QPushButton("Open Folder")
+        self.open_folder_btn = QPushButton("Reveal in Finder")
         self.open_folder_btn.setProperty("variant", "secondary")
         self.open_folder_btn.setVisible(False)
         self.open_folder_btn.clicked.connect(self._open_downloaded_folder)
@@ -465,7 +465,7 @@ class UpdateDialog(QDialog):
                 sha_tag = " • SHA-256 verified" if asset.sha256_url else ""
                 meta_parts.append(f"Package: {asset.name} ({_format_size(asset.size_bytes)}{sha_tag})")
             else:
-                meta_parts.append("No Windows package asset attached; open release page.")
+                meta_parts.append("No macOS Apple Silicon package asset attached; open release page.")
             self.meta_label.setText("  •  ".join(meta_parts))
             self.release_notes_edit.setPlainText(
                 result.release_notes.strip() or "(No release notes provided for this release.)"
@@ -514,7 +514,7 @@ class UpdateDialog(QDialog):
         dest_dir: Optional[str] = None,
         url_opener: Optional[Callable[..., Any]] = None,
     ) -> Optional[UpdateDownloadWorker]:
-        """Download the preferred Windows update asset via ``UpdateDownloadWorker``."""
+        """Download the preferred macOS Apple Silicon update asset via ``UpdateDownloadWorker``."""
         if self._result is None or self._result.preferred_asset is None:
             return None
         if self._download_worker is not None and self._download_worker.isRunning():
@@ -526,7 +526,7 @@ class UpdateDialog(QDialog):
             start_dir = str(default_dir if default_dir.is_dir() else Path.home())
             chosen_dir = QFileDialog.getExistingDirectory(
                 self,
-                "Choose Download Folder for DJCU2-Win Update",
+                "Choose Download Folder for DJCU2-Mac Update",
                 start_dir,
             )
         if not chosen_dir:

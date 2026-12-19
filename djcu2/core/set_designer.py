@@ -1560,7 +1560,7 @@ def export_set_sheet_html(dj_set: DJSet, library: Library) -> str:
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>{html.escape(dj_set.name)} — DJCU2-Win Set Sheet</title>
+<title>{html.escape(dj_set.name)} — DJCU2-Mac Set Sheet</title>
 <style>
   body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:#0D0F14; color:#E2E8F0; margin:0; padding:24px; }}
   .container {{ max-width: 1200px; margin: 0 auto; }}

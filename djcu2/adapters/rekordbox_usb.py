@@ -11,6 +11,7 @@ from pathlib import Path
 import struct
 from typing import Any, Optional
 
+from djcu2.adapters import base as _adapter_base
 from djcu2.adapters.base import AdapterCapabilities, BaseAdapter
 from djcu2.adapters.rekordbox_xml import (
     RekordboxXMLAdapter,
@@ -32,7 +33,7 @@ from djcu2.core.model import (
     Track,
 )
 from djcu2.core.translate import (
-    file_uri_to_windows_path,
+    file_uri_to_path,
     nearest_rekordbox_color,
     normalize_key,
     prepare_library_for_conversion,
@@ -479,12 +480,12 @@ def _pack_export_property_row(
     track_count: int,
     date_str: str,
     version: str = "1000",
-    name: str = "DJCU2-Win",
+    name: str = "DJCU2-Mac",
     bg_color: int = 0,
 ) -> bytes:
     date_bytes = encode_device_sql_string(date_str or datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     ver_bytes = encode_device_sql_string(version or "1000")
-    name_bytes = encode_device_sql_string(name or "DJCU2-Win", max_bytes=200)
+    name_bytes = encode_device_sql_string(name or "DJCU2-Mac", max_bytes=200)
 
     pre_name_len = 12 + len(date_bytes) + 2 + len(ver_bytes)
     pad = ((4 - (pre_name_len % 4)) % 4) if (name_bytes and name_bytes[0] == 0x90) else 0
@@ -2484,17 +2485,40 @@ def _resolve_usb_paths(path_str: str) -> tuple[Path, Path, Path, Path, Path]:
     return (usb_root, pioneer_dir, pdb_path, xml_path, anlz_root)
 
 
+_POSIX_HOST_TOP_DIRS = frozenset(
+    {"users", "volumes", "home", "opt", "private", "var", "tmp", "applications", "library", "system"}
+)
+
+
 def _to_pdb_file_path(file_path: str, usb_root: Path) -> str:
     """Convert track.file_path to a USB-relative /Contents/... path when inside usb_root."""
     if not file_path:
         return ""
     raw = (
-        file_uri_to_windows_path(file_path)
+        file_uri_to_path(file_path)
         if file_path.lower().startswith("file://")
         else file_path
     )
     norm_slash = raw.replace("\\", "/")
+    norm_root = str(usb_root).replace("\\", "/").rstrip("/")
+
+    # Direct prefix match works on both macOS (/Volumes/<USB>/Contents/...) and cross-OS tests
+    if norm_root and norm_slash.lower().startswith(norm_root.lower() + "/"):
+        rel_inside = norm_slash[len(norm_root) :]
+        return "/" + rel_inside.lstrip("/")
+
     if norm_slash.startswith("/") and not norm_slash.startswith("//"):
+        if os.name != "nt":
+            abs_file = os.path.abspath(norm_slash)
+            abs_root = os.path.abspath(str(usb_root))
+            try:
+                common = os.path.commonpath([os.path.normcase(abs_file), os.path.normcase(abs_root)])
+                if common == os.path.normcase(abs_root):
+                    rel = os.path.relpath(abs_file, start=abs_root).replace("\\", "/")
+                    if not rel.startswith(".."):
+                        return "/" + rel.lstrip("/")
+            except ValueError:
+                pass
         return norm_slash
 
     abs_file = os.path.abspath(raw)
@@ -2517,7 +2541,21 @@ def _from_pdb_file_path(stored_path: str, usb_root: Path) -> str:
     norm = stored_path.replace("\\", "/")
     if norm.startswith("/") and not norm.startswith("//"):
         parts = [seg for seg in norm.lstrip("/").split("/") if seg]
-        return os.path.normpath(str(usb_root.joinpath(*parts)))
+        if not parts:
+            return str(usb_root)
+        cand = usb_root.joinpath(*parts)
+        try:
+            if cand.exists():
+                return str(cand)
+        except OSError:
+            pass
+        # Preserve absolute macOS/POSIX host paths outside the USB drive (e.g. /Users/DJ/...)
+        if parts[0].lower() in _POSIX_HOST_TOP_DIRS:
+            return norm
+        usb_root_str = str(usb_root).replace("\\", "/")
+        if usb_root_str.startswith("/"):
+            return "/" + "/".join([seg for seg in usb_root_str.strip("/").split("/") if seg] + parts)
+        return os.path.normpath(str(cand))
     if norm.startswith("//") or (len(norm) >= 2 and norm[1] == ":"):
         return os.path.normpath(norm)
     return os.path.normpath(os.path.join(str(usb_root), norm))
@@ -2556,15 +2594,14 @@ class RekordboxUSBAdapter(BaseAdapter):
     )
 
     def detect_default_paths(self) -> list[str]:
-        """Scan mounted drive letters D:..Z: for existing Rekordbox USB roots (read-only)."""
+        """Scan mounted macOS volumes under /Volumes for existing Rekordbox USB roots (read-only)."""
         found: list[str] = []
-        for drive in "DEFGHIJKLMNOPQRSTUVWXYZ":
-            drive_root = Path(f"{drive}:\\")
-            pdb_cand = drive_root / "PIONEER" / "rekordbox" / "export.pdb"
-            xml_cand = drive_root / "PIONEER" / "rekordbox" / "rekordbox.xml"
+        for vol_root in _adapter_base.iter_macos_volumes():
+            pdb_cand = vol_root / "PIONEER" / "rekordbox" / "export.pdb"
+            xml_cand = vol_root / "PIONEER" / "rekordbox" / "rekordbox.xml"
             try:
                 if pdb_cand.is_file() or xml_cand.is_file():
-                    found.append(str(drive_root))
+                    found.append(str(vol_root))
             except OSError:
                 continue
         return found
@@ -3130,7 +3167,7 @@ class RekordboxUSBAdapter(BaseAdapter):
                     track_count=len(track_rows),
                     date_str=today_str,
                     version="1000",
-                    name="DJCU2-Win",
+                    name="DJCU2-Mac",
                 )
             ],
         }

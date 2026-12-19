@@ -1,4 +1,4 @@
-"""PySide6 GUI tests for Dual Rekordbox + Engine DJ USB sync in DJCU2-Win."""
+"""PySide6 GUI tests for Dual Rekordbox + Engine DJ USB sync in DJCU2-Mac."""
 
 from __future__ import annotations
 
@@ -152,6 +152,16 @@ def test_mainwindow_tabs_and_rekordbox_usb_inference(qapp: QApplication, tmp_pat
         eng_dir = tmp_path / "engine_lib"
         (eng_dir / "Database2").mkdir(parents=True)
         assert MainWindow._infer_format_from_path(str(eng_dir)) == FormatId.ENGINE_DJ
+
+        eng_usb = tmp_path / "Volumes_ENGINE_USB"
+        (eng_usb / "Engine Library" / "Database2").mkdir(parents=True)
+        assert MainWindow._infer_format_from_path(str(eng_usb)) == FormatId.ENGINE_DJ
+
+        djay_bundle = tmp_path / "djay Media Library.djayMediaLibrary"
+        djay_bundle.mkdir()
+        (djay_bundle / "MediaLibrary.db").write_bytes(b"")
+        assert MainWindow._infer_format_from_path(str(djay_bundle)) == FormatId.DJAY_PRO
+        assert MainWindow._infer_format_from_path(str(djay_bundle / "MediaLibrary.db")) == FormatId.DJAY_PRO
     finally:
         win.close()
         win.deleteLater()
@@ -163,6 +173,8 @@ def test_dual_usb_panel_drive_inspection_and_ntfs_warning(
 ) -> None:
     ntfs_dir = tmp_path / "ntfs_usb"
     ntfs_dir.mkdir()
+    apfs_dir = tmp_path / "apfs_usb"
+    apfs_dir.mkdir()
     fat_dir = tmp_path / "fat_usb"
     fat_dir.mkdir()
 
@@ -177,6 +189,17 @@ def test_dual_usb_panel_drive_inspection_and_ntfs_warning(
             has_rekordbox=False,
             has_engine_dj=False,
             warnings=["NTFS is not supported by Pioneer CDJ/XDJ or Engine OS hardware."],
+        ),
+        USBDriveInfo(
+            root_path=str(apfs_dir),
+            label="MAC_APFS",
+            filesystem="APFS",
+            drive_type="removable",
+            total_bytes=128 * 1024**3,
+            free_bytes=90 * 1024**3,
+            has_rekordbox=False,
+            has_engine_dj=False,
+            warnings=[],
         ),
         USBDriveInfo(
             root_path=str(fat_dir),
@@ -196,20 +219,31 @@ def test_dual_usb_panel_drive_inspection_and_ntfs_warning(
     monkeypatch.setattr("djcu2.gui.usb_panel.detect_usb_drives", lambda: list(fake_drives))
     monkeypatch.setattr(
         "djcu2.gui.usb_panel.inspect_usb_target",
-        lambda p: fake_drives[0] if str(ntfs_dir) in p else fake_drives[1],
+        lambda p: fake_drives[0] if str(ntfs_dir) in p else (fake_drives[1] if str(apfs_dir) in p else fake_drives[2]),
     )
 
     panel = DualUSBPanel(backup_dir=str(tmp_path / "backups"), auto_detect=True)
     try:
-        assert panel.usb_combo.count() == 2
+        assert panel.rescan_btn.text() == "Detect USB Drives"
+        assert panel.usb_path_edit.placeholderText() == "/Volumes/DJ_USB"
+        assert panel.usb_combo.count() == 3
         assert "NTFS" in panel.fs_badge.text()
         assert panel.fs_badge.property("tone") == "danger"
-        assert panel.drive_warning_label.isVisibleTo(panel) or "NTFS" in panel.drive_warning_label.text()
+        assert "NTFS" in panel.drive_warning_label.text()
+        assert "Disk Utility" in panel.drive_warning_label.text()
         assert "Not Found" in panel.rekordbox_badge.text()
         assert "Not Found" in panel.engine_badge.text()
 
-        # Select second drive (FAT32 with both Rekordbox + Engine DJ)
+        # Select second drive (APFS -> danger badge + macOS Disk Utility warning)
         panel.usb_combo.setCurrentIndex(1)
+        qapp.processEvents()
+        assert "APFS" in panel.fs_badge.text()
+        assert panel.fs_badge.property("tone") == "danger"
+        assert "APFS" in panel.drive_warning_label.text()
+        assert "Disk Utility" in panel.drive_warning_label.text()
+
+        # Select third drive (FAT32 with both Rekordbox + Engine DJ)
+        panel.usb_combo.setCurrentIndex(2)
         qapp.processEvents()
         assert panel.fs_badge.text() == "FAT32"
         assert panel.fs_badge.property("tone") == "success"
@@ -347,7 +381,7 @@ def test_dual_usb_report_dialog_export_json_and_markdown(qapp: QApplication, tmp
 
     dlg = DualUSBReportDialog(report)
     assert dlg.table.rowCount() == 2
-    assert "DJCU2-Win Dual USB Sync Report" in dlg.preview_edit.toPlainText()
+    assert "DJCU2-Mac Dual USB Sync Report" in dlg.preview_edit.toPlainText()
 
     json_out = tmp_path / "dual_usb.json"
     md_out = tmp_path / "dual_usb.md"

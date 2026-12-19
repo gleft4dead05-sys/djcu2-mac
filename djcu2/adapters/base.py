@@ -4,10 +4,51 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+import os
 from pathlib import Path
 from typing import Optional
 
 from djcu2.core.model import ConversionOptions, FormatId, Library, TargetResult
+
+DEFAULT_VOLUMES_ROOT = Path("/Volumes")
+
+
+def iter_macos_volumes(volumes_root: Optional[Path] = None) -> list[Path]:
+    """Return mounted non-boot subdirectories under /Volumes (read-only).
+
+    Skips hidden ``.`` entries, non-directories, and symlinks pointing to ``/``
+    (such as macOS's ``/Volumes/Macintosh HD -> /`` boot symlink).
+    """
+    root = Path(volumes_root) if volumes_root is not None else DEFAULT_VOLUMES_ROOT
+    try:
+        if not root.is_dir():
+            return []
+        entries = sorted(root.iterdir(), key=lambda p: p.name.lower())
+    except OSError:
+        return []
+
+    volumes: list[Path] = []
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        try:
+            if entry.is_symlink():
+                try:
+                    link_target = os.readlink(entry)
+                    if link_target == "/":
+                        continue
+                except OSError:
+                    pass
+                try:
+                    if str(entry.resolve()) == "/":
+                        continue
+                except OSError:
+                    continue
+            if entry.is_dir():
+                volumes.append(entry)
+        except OSError:
+            continue
+    return volumes
 
 
 @dataclass
@@ -49,7 +90,7 @@ class BaseAdapter(ABC):
         """Write canonical Library into the target format at target_path."""
 
     def detect_default_paths(self) -> list[str]:
-        """Return existing default library paths detected on this Windows machine."""
+        """Return existing default library paths detected on this macOS machine (read-only)."""
         return []
 
     def default_export_path(self, base_dir: Optional[str] = None) -> str:

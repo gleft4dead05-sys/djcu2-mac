@@ -96,15 +96,15 @@ def test_auto_startup_check_banner_skip_and_silent_errors(
     def fake_latest(url: str, timeout: float):
         return {
             "tag_name": "v9.9.0",
-            "name": "DJCU2-Win v9.9.0",
+            "name": "DJCU2-Mac v9.9.0",
             "body": "Big new release!",
-            "html_url": "https://github.com/gleft4dead05-sys/djcu2-win/releases/tag/v9.9.0",
+            "html_url": "https://github.com/gleft4dead05-sys/djcu2-mac/releases/tag/v9.9.0",
             "published_at": "2026-12-25T12:00:00Z",
             "prerelease": False,
             "assets": [
                 {
-                    "name": "DJCU2-Win-v9.9.0-win-x64.zip",
-                    "browser_download_url": "https://example.com/DJCU2-Win-v9.9.0-win-x64.zip",
+                    "name": "DJCU2-Mac-v9.9.0-macos-arm64.dmg",
+                    "browser_download_url": "https://example.com/DJCU2-Mac-v9.9.0-macos-arm64.dmg",
                     "size": 1024,
                 }
             ],
@@ -201,20 +201,20 @@ def test_update_dialog_preferences_and_verified_download(
     def fake_latest(url: str, timeout: float):
         return {
             "tag_name": "v9.5.0",
-            "name": "DJCU2-Win 9.5.0",
+            "name": "DJCU2-Mac 9.5.0",
             "body": "Waveforms + Auto Updater",
-            "html_url": "https://github.com/gleft4dead05-sys/djcu2-win/releases/tag/v9.5.0",
+            "html_url": "https://github.com/gleft4dead05-sys/djcu2-mac/releases/tag/v9.5.0",
             "published_at": "2026-12-21T08:00:00Z",
             "prerelease": False,
             "assets": [
                 {
-                    "name": "DJCU2-Win-v9.5.0-win-x64.zip",
-                    "browser_download_url": "https://example.com/DJCU2-Win-v9.5.0-win-x64.zip",
+                    "name": "DJCU2-Mac-v9.5.0-macos-arm64.dmg",
+                    "browser_download_url": "https://example.com/DJCU2-Mac-v9.5.0-macos-arm64.dmg",
                     "size": len(payload),
                 },
                 {
-                    "name": "DJCU2-Win-v9.5.0-win-x64.zip.sha256",
-                    "browser_download_url": "https://example.com/DJCU2-Win-v9.5.0-win-x64.zip.sha256",
+                    "name": "DJCU2-Mac-v9.5.0-macos-arm64.dmg.sha256",
+                    "browser_download_url": "https://example.com/DJCU2-Mac-v9.5.0-macos-arm64.dmg.sha256",
                     "size": 80,
                 },
             ],
@@ -222,7 +222,7 @@ def test_update_dialog_preferences_and_verified_download(
 
     def fake_opener(url: str, timeout: float):
         if url.endswith(".sha256"):
-            return _FakeBinaryResponse(f"{sha}  DJCU2-Win-v9.5.0-win-x64.zip\n".encode("ascii"))
+            return _FakeBinaryResponse(f"{sha}  DJCU2-Mac-v9.5.0-macos-arm64.dmg\n".encode("ascii"))
         return _FakeBinaryResponse(payload)
 
     win = MainWindow(
@@ -256,7 +256,7 @@ def test_update_dialog_preferences_and_verified_download(
         _process_until(lambda: not dl_worker.isRunning(), timeout_s=6.0)
         qapp.processEvents()
 
-        out_file = dl_dir / "DJCU2-Win-v9.5.0-win-x64.zip"
+        out_file = dl_dir / "DJCU2-Mac-v9.5.0-macos-arm64.dmg"
         assert out_file.is_file()
         assert out_file.read_bytes() == payload
         assert "SHA-256 verified" in dlg.download_status_label.text()

@@ -29,9 +29,9 @@ from djcu2.core.model import (
     canonicalize_path,
 )
 from djcu2.core.translate import (
-    file_uri_to_windows_path,
+    file_uri_to_path,
+    path_to_file_uri,
     prepare_library_for_conversion,
-    windows_path_to_file_uri,
 )
 
 _DJAY_SQLITE_DDL = """
@@ -268,23 +268,43 @@ class DjayProAdapter(BaseAdapter):
     )
 
     def detect_default_paths(self) -> list[str]:
-        """Detect Algoriddim djay Pro libraries on Windows (read-only)."""
-        found: list[str] = []
-        local_app = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        """Detect Algoriddim djay Pro libraries on macOS (read-only)."""
+        home = Path.home()
+        music_bundle = home / "Music" / "djay" / "djay Media Library.djayMediaLibrary"
         candidates: list[Path] = [
-            local_app / "Algoriddim" / "djay Pro" / "MediaLibrary.db",
-            local_app / "Algoriddim" / "MediaLibrary.db",
-            Path.home() / "Music" / "djay" / "djay Media Library.djayMediaLibrary",
+            music_bundle,
+            music_bundle / "MediaLibrary.db",
+            (
+                home
+                / "Library"
+                / "Group Containers"
+                / "VJXTL73S8G.com.algoriddim.djay-pro-mac"
+                / "Library"
+                / "Application Support"
+                / "Algoriddim"
+                / "djay Media Library.djayMediaLibrary"
+            ),
+            (
+                home
+                / "Library"
+                / "Containers"
+                / "com.algoriddim.djay-pro-mac"
+                / "Data"
+                / "Library"
+                / "Application Support"
+                / "Algoriddim"
+                / "djay Media Library.djayMediaLibrary"
+            ),
         ]
-        packages_dir = local_app / "Packages"
-        if packages_dir.is_dir():
-            for pkg in packages_dir.glob("59BEBC1A.djayPro*"):
-                candidates.append(
-                    pkg / "LocalState" / "Library" / "djay Media Library.djayMediaLibrary"
-                )
+        found: list[str] = []
+        seen: set[str] = set()
         for cand in candidates:
-            if cand.exists() and str(cand) not in found:
-                found.append(str(cand))
+            if cand.exists():
+                resolved = str(cand)
+                norm = resolved.lower()
+                if norm not in seen:
+                    seen.add(norm)
+                    found.append(resolved)
         return found
 
     def read(self, source_path: str) -> Library:
@@ -531,7 +551,7 @@ class DjayProAdapter(BaseAdapter):
 
     def _track_from_json_dict(self, tid: str, payload: dict[str, Any]) -> Track:
         raw_path = str(payload.get("filePath") or payload.get("location") or "")
-        file_path = file_uri_to_windows_path(raw_path) if raw_path.lower().startswith("file://") else raw_path
+        file_path = file_uri_to_path(raw_path) if raw_path.lower().startswith("file://") else raw_path
         cues: list[CuePoint] = []
         for idx, c in enumerate(payload.get("cuePoints", payload.get("cues", []))):
             ctype_raw = str(c.get("type", "hot_cue"))
@@ -1017,14 +1037,24 @@ class ITunesXMLAdapter(BaseAdapter):
     )
 
     def detect_default_paths(self) -> list[str]:
-        """Detect iTunes / Apple Music XML library paths on Windows (read-only)."""
+        """Detect Apple Music / iTunes XML library paths on macOS (read-only)."""
         music_dir = Path.home() / "Music"
         candidates = [
+            music_dir / "Music" / "Library.xml",
+            music_dir / "Music" / "Music Library.xml",
             music_dir / "iTunes" / "iTunes Music Library.xml",
             music_dir / "iTunes" / "iTunes Library.xml",
-            music_dir / "Apple Music" / "Apple Music Library.xml",
         ]
-        return [str(p) for p in candidates if p.is_file()]
+        found: list[str] = []
+        seen: set[str] = set()
+        for p in candidates:
+            if p.is_file():
+                resolved = str(p)
+                norm = resolved.lower()
+                if norm not in seen:
+                    seen.add(norm)
+                    found.append(resolved)
+        return found
 
     def read(self, source_path: str) -> Library:
         """Read an iTunes / Apple Music XML plist strictly read-only."""
@@ -1054,7 +1084,7 @@ class ITunesXMLAdapter(BaseAdapter):
             itunes_id_to_canonical[raw_tid] = track_id
 
             location = str(tdict.get("Location", ""))
-            file_path = file_uri_to_windows_path(location) if location else ""
+            file_path = file_uri_to_path(location) if location else ""
 
             raw_rating = int(tdict.get("Rating", 0) or 0)
             rating = min(5, max(0, round(raw_rating / 20))) if raw_rating > 5 else raw_rating
@@ -1269,7 +1299,7 @@ class ITunesXMLAdapter(BaseAdapter):
                 "Kind": "MPEG audio file",
                 "Track Type": "File",
                 "Persistent ID": persistent_id,
-                "Location": windows_path_to_file_uri(track.file_path) if track.file_path else "",
+                "Location": path_to_file_uri(track.file_path) if track.file_path else "",
             }
             if track.grouping:
                 entry["Grouping"] = track.grouping

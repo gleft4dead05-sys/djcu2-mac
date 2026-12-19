@@ -395,17 +395,45 @@ def test_rekordbox_xml_option_filters_and_detect(tmp_path: Path, monkeypatch: py
     assert t1.play_count == 0
     assert list(read_back.root_playlist.iter_playlists()) == []
 
-    # Safe detection using tmp_path APPDATA
-    fake_appdata = tmp_path / "AppData"
-    rb_dir = fake_appdata / "Pioneer" / "rekordbox"
+    # Safe macOS detection under ~/Library/Pioneer/rekordbox* and ~/Desktop
+    fake_home = tmp_path / "MacHome"
+    rb_dir = fake_home / "Library" / "Pioneer" / "rekordbox"
+    rb7_dir = fake_home / "Library" / "Pioneer" / "rekordbox7"
+    desktop_dir = fake_home / "Desktop"
     rb_dir.mkdir(parents=True)
+    rb7_dir.mkdir(parents=True)
+    desktop_dir.mkdir(parents=True)
     fake_xml = rb_dir / "rekordbox.xml"
-    fake_xml.write_text("<DJ_PLAYLISTS Version='1.0.0'/>", encoding="utf-8")
-    monkeypatch.setenv("APPDATA", str(fake_appdata))
-    monkeypatch.setattr(Path, "home", lambda: tmp_path / "EmptyHome")
+    fake_xml7 = rb7_dir / "rekordbox.xml"
+    desktop_xml = desktop_dir / "rekordbox.xml"
+    for p in (fake_xml, fake_xml7, desktop_xml):
+        p.write_text("<DJ_PLAYLISTS Version='1.0.0'/>", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
 
     detected = adapter.detect_default_paths()
     assert str(fake_xml) in detected
+    assert str(fake_xml7) in detected
+    assert str(desktop_xml) in detected
+
+    # macOS POSIX URI roundtrip (/Users/... and /Volumes/...)
+    mac_lib = Library(source_format=FormatId.REKORDBOX_XML)
+    mac_lib.add_track(
+        Track(track_id="1", file_path="/Users/dj/Music/House/Track #1.mp3", title="Mac Track", bpm=124.0)
+    )
+    mac_lib.add_track(
+        Track(track_id="2", file_path="/Volumes/DJ_USB/Contents/Set Track.wav", title="USB Track", bpm=128.0)
+    )
+    mac_xml = tmp_path / "mac_rb.xml"
+    assert adapter.write(mac_lib, str(mac_xml), ConversionOptions(incremental_merge=False)).success
+    mac_tree = ET.parse(mac_xml).getroot()
+    mac_locs = {el.get("Name"): el.get("Location") for el in mac_tree.findall("./COLLECTION/TRACK")}
+    assert mac_locs["Mac Track"] == "file://localhost/Users/dj/Music/Track%20%231.mp3" or (
+        mac_locs["Mac Track"] == "file://localhost/Users/dj/Music/House/Track%20%231.mp3"
+    )
+    assert mac_locs["USB Track"] == "file://localhost/Volumes/DJ_USB/Contents/Set%20Track.wav"
+    mac_read = adapter.read(str(mac_xml))
+    assert mac_read.find_track_by_path("/Users/dj/Music/House/Track #1.mp3") is not None
+    assert mac_read.find_track_by_path("/Volumes/DJ_USB/Contents/Set Track.wav") is not None
 
 
 def test_rekordbox_xml_invalid_input(tmp_path: Path) -> None:
@@ -439,11 +467,21 @@ def test_traktor_location_encoding_windows_unc_posix() -> None:
     assert traktor_location_to_path("//nas/dj", "/:Set/:", "Tune.flac") == r"\\nas\dj\Set\Tune.flac"
 
     assert path_to_traktor_location("/Users/dj/Music/Song.mp3") == (
-        "",
+        "Macintosh HD",
         "/:Users/:dj/:Music/:",
         "Song.mp3",
     )
+    assert traktor_location_to_path("Macintosh HD", "/:Users/:dj/:Music/:", "Song.mp3") == "/Users/dj/Music/Song.mp3"
     assert traktor_location_to_path("", "/:Users/:dj/:Music/:", "Song.mp3") == "/Users/dj/Music/Song.mp3"
+
+    assert path_to_traktor_location("/Volumes/DJ_USB/Music/Track.mp3") == (
+        "DJ_USB",
+        "/:Music/:",
+        "Track.mp3",
+    )
+    assert traktor_location_to_path("DJ_USB", "/:Music/:", "Track.mp3") == "/Volumes/DJ_USB/Music/Track.mp3"
+    assert traktor_primary_key_for_path("/Users/dj/Music/Song.mp3") == "Macintosh HD/:Users/:dj/:Music/:Song.mp3"
+    assert traktor_primary_key_for_path("/Volumes/DJ_USB/Music/Track.mp3") == "DJ_USB/:Music/:Track.mp3"
 
     assert traktor_primary_key_for_path(r"C:\Music\House\Track.mp3") == "C:/:Music/:House/:Track.mp3"
 

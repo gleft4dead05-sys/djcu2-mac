@@ -36,9 +36,13 @@ AUDIO_EXTENSIONS = {
 }
 
 REPLAYGAIN_REFERENCE_LUFS = -18.0
-_SUBPROCESS_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 _FFMPEG_CHECKED: Optional[Path] = None
 _FFMPEG_CHECKED_INIT = False
+
+
+def _subprocess_kwargs() -> dict[str, int]:
+    """Return Windows-only subprocess kwargs (omitting creationflags on macOS/POSIX)."""
+    return {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 
 
 @dataclass(frozen=True)
@@ -89,7 +93,7 @@ def _ffmpeg_supports_loudnorm(candidate: Path) -> bool:
             capture_output=True,
             text=True,
             timeout=10,
-            creationflags=_SUBPROCESS_FLAGS,
+            **_subprocess_kwargs(),
         )
         return proc.returncode == 0 and "loudnorm" in (proc.stdout + proc.stderr)
     except Exception:
@@ -99,8 +103,10 @@ def _ffmpeg_supports_loudnorm(candidate: Path) -> bool:
 def find_ffmpeg(*, refresh: bool = False) -> Optional[Path]:
     """Locate a working FFmpeg executable supporting EBU R128 loudnorm.
 
-    Checks ``DJCU2_FFMPEG_PATH``, bundled ``imageio_ffmpeg``, frozen ``_MEIPASS``
-    binaries, and finally ``PATH`` (rejecting stripped stubs without ``loudnorm``).
+    Checks ``DJCU2_FFMPEG_PATH``, bundled ``imageio_ffmpeg`` (Apple Silicon arm64),
+    frozen ``_MEIPASS`` binaries, macOS Homebrew/MacPorts locations
+    (``/opt/homebrew/bin/ffmpeg``, ``/usr/local/bin/ffmpeg``, ``/opt/local/bin/ffmpeg``),
+    and finally ``PATH`` (rejecting stripped stubs without ``loudnorm``).
     """
     global _FFMPEG_CHECKED, _FFMPEG_CHECKED_INIT
     if _FFMPEG_CHECKED_INIT and not refresh:
@@ -124,12 +130,18 @@ def find_ffmpeg(*, refresh: bool = False) -> Optional[Path]:
     if meipass:
         mp = Path(meipass)
         for pattern in (
-            "imageio_ffmpeg/binaries/ffmpeg*.exe",
             "imageio_ffmpeg/binaries/ffmpeg*",
-            "ffmpeg.exe",
             "ffmpeg",
+            "ffmpeg.exe",
         ):
             candidates.extend(sorted(mp.glob(pattern)))
+
+    for mac_path in (
+        Path("/opt/homebrew/bin/ffmpeg"),
+        Path("/usr/local/bin/ffmpeg"),
+        Path("/opt/local/bin/ffmpeg"),
+    ):
+        candidates.append(mac_path)
 
     which_ffmpeg = shutil.which("ffmpeg")
     if which_ffmpeg:
@@ -138,7 +150,7 @@ def find_ffmpeg(*, refresh: bool = False) -> Optional[Path]:
     seen: set[str] = set()
     resolved: Optional[Path] = None
     for cand in candidates:
-        key = str(cand).lower()
+        key = str(cand).lower() if os.name == "nt" else str(cand)
         if key in seen:
             continue
         seen.add(key)
@@ -221,7 +233,7 @@ def measure_loudness(
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
-            creationflags=_SUBPROCESS_FLAGS,
+            **_subprocess_kwargs(),
         )
     except Exception:
         return None
@@ -349,7 +361,7 @@ def normalize_audio_file(
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
-            creationflags=_SUBPROCESS_FLAGS,
+            **_subprocess_kwargs(),
         )
         if proc.returncode != 0 or not tmp_path.is_file() or tmp_path.stat().st_size == 0:
             raise RuntimeError(

@@ -125,12 +125,12 @@ def test_mp3_waveform_decoding_via_bundled_ffmpeg(tmp_path: Path) -> None:
 
     wav_path = _write_sine_wav(tmp_path / "src.wav", [(120.0, 0.8, 0.8), (3500.0, 0.8, 0.8)])
     mp3_path = tmp_path / "encoded.mp3"
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    run_kwargs: dict[str, object] = {"capture_output": True, "timeout": 20}
+    if sys.platform == "win32":
+        run_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     proc = subprocess.run(
         [str(ffmpeg), "-y", "-v", "error", "-i", str(wav_path), "-b:a", "128k", str(mp3_path)],
-        capture_output=True,
-        timeout=20,
-        creationflags=flags,
+        **run_kwargs,  # type: ignore[arg-type]
     )
     assert proc.returncode == 0
     assert mp3_path.is_file()
@@ -233,7 +233,7 @@ def test_waveform_widget_paint_seek_and_cues(qapp: QApplication) -> None:
         track_id="w1",
         title="Pulse",
         artist="Artist",
-        file_path="C:\\offline\\pulse.wav",
+        file_path="/Users/dj/Music/offline/pulse.wav",
         duration_ms=60_000.0,
         cues=[cue1, loop1],
         beatgrid=BeatGrid(markers=[BeatMarker(position_ms=500.0, bpm=128.0, beat_number=1)]),

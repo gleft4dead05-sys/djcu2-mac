@@ -6,13 +6,15 @@ import copy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-import ctypes
 import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
+import subprocess
+import sys
 from typing import Any, Callable, Optional
 
 from djcu2.adapters import get_adapter
@@ -34,30 +36,13 @@ from djcu2.core.model import (
     canonicalize_path,
 )
 from djcu2.core.translate import (
-    file_uri_to_windows_path,
+    file_uri_to_path,
     prepare_library_for_conversion,
 )
 
 ProgressCallback = Callable[[int, int, str], None]
 
-# Win32 GetDriveTypeW constants
-DRIVE_UNKNOWN = 0
-DRIVE_NO_ROOT_DIR = 1
-DRIVE_REMOVABLE = 2
-DRIVE_FIXED = 3
-DRIVE_REMOTE = 4
-DRIVE_CDROM = 5
-DRIVE_RAMDISK = 6
-
-_DRIVE_TYPE_NAMES: dict[int, str] = {
-    DRIVE_UNKNOWN: "unknown",
-    DRIVE_NO_ROOT_DIR: "no_root",
-    DRIVE_REMOVABLE: "removable",
-    DRIVE_FIXED: "fixed",
-    DRIVE_REMOTE: "network",
-    DRIVE_CDROM: "cdrom",
-    DRIVE_RAMDISK: "ramdisk",
-}
+_EXTERNAL_BUS_PROTOCOLS = frozenset({"usb", "sd", "thunderbolt", "firewire"})
 
 _WINDOWS_RESERVED_NAMES = frozenset(
     {
@@ -157,7 +142,7 @@ class DualUSBReport:
         free_gb = self.drive_info.free_bytes / (1024.0**3)
         total_gb = self.drive_info.total_bytes / (1024.0**3)
         lines = [
-            "# DJCU2-Win Dual USB Sync Report",
+            "# DJCU2-Mac Dual USB Sync Report",
             "",
             f"- **USB Root:** `{self.usb_root}`",
             f"- **Mode:** `{self.mode.value}`",
@@ -214,54 +199,111 @@ class DualUSBReport:
 
 
 # ---------------------------------------------------------------------------
-# Win32 ctypes drive inspection helpers
+# macOS /Volumes + diskutil drive inspection helpers
 # ---------------------------------------------------------------------------
 
 
-def _win32_get_logical_drives() -> list[str]:
-    """Return logical drive roots (e.g. ['C:\\\\', 'E:\\\\']) via Win32 GetLogicalDriveStringsW."""
-    if os.name != "nt" or not hasattr(ctypes, "windll"):
-        return []
-    kernel32 = ctypes.windll.kernel32
-    buf_len = 512
-    while True:
-        buf = ctypes.create_unicode_buffer(buf_len)
-        needed = int(kernel32.GetLogicalDriveStringsW(buf_len, buf))
-        if needed == 0:
-            return []
-        if needed < buf_len:
-            raw = ctypes.wstring_at(buf, needed)
-            return [d for d in raw.split("\x00") if d]
-        buf_len = needed + 2
+def _normalize_macos_filesystem(fs_name: str, fs_type: str) -> str:
+    """Normalize macOS diskutil FilesystemName/FilesystemType values to canonical labels."""
+    name_l = (fs_name or "").strip().lower()
+    type_l = (fs_type or "").strip().lower()
+    if not name_l and not type_l:
+        return ""
+    if "exfat" in name_l or type_l == "exfat":
+        return "exFAT"
+    if "fat32" in name_l or type_l == "msdos" or "ms-dos" in name_l:
+        return "FAT32"
+    if "hfs" in name_l or type_l in ("hfs", "hfs+", "hfsx"):
+        return "HFS+"
+    if "apfs" in name_l or type_l == "apfs":
+        return "APFS"
+    if "ntfs" in name_l or "ntfs" in type_l:
+        return "NTFS"
+    return (fs_name or fs_type).strip()
 
 
-def _win32_get_drive_type(root_path: str) -> int:
-    """Return Win32 GetDriveTypeW integer code for a drive root."""
-    if os.name != "nt" or not hasattr(ctypes, "windll"):
-        return DRIVE_UNKNOWN
-    return int(ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(root_path)))
+def _first_positive_int(data: dict[str, Any], keys: tuple[str, ...]) -> int:
+    for key in keys:
+        val = data.get(key)
+        if val is not None:
+            try:
+                ival = int(val)
+                if ival > 0:
+                    return ival
+            except (TypeError, ValueError):
+                continue
+    return 0
 
 
-def _win32_get_volume_info(root_path: str) -> tuple[str, str]:
-    """Return (volume_label, filesystem_name) via Win32 GetVolumeInformationW."""
-    if os.name != "nt" or not hasattr(ctypes, "windll"):
-        return ("", "")
-    kernel32 = ctypes.windll.kernel32
-    vol_buf = ctypes.create_unicode_buffer(261)
-    fs_buf = ctypes.create_unicode_buffer(261)
-    ok = kernel32.GetVolumeInformationW(
-        ctypes.c_wchar_p(root_path),
-        vol_buf,
-        len(vol_buf),
-        None,
-        None,
-        None,
-        fs_buf,
-        len(fs_buf),
+def parse_diskutil_plist(plist_bytes: bytes) -> dict[str, Any]:
+    """Parse ``diskutil info -plist <mount_point>`` XML/binary plist output into normalized metadata."""
+    if not plist_bytes:
+        return {
+            "label": "",
+            "filesystem": "",
+            "drive_type": "fixed",
+            "mount_point": "",
+            "total_bytes": 0,
+            "free_bytes": 0,
+        }
+    raw = plistlib.loads(plist_bytes)
+    if not isinstance(raw, dict):
+        return {
+            "label": "",
+            "filesystem": "",
+            "drive_type": "fixed",
+            "mount_point": "",
+            "total_bytes": 0,
+            "free_bytes": 0,
+        }
+
+    label = str(raw.get("VolumeName") or "").strip()
+    filesystem = _normalize_macos_filesystem(
+        str(raw.get("FilesystemName") or ""),
+        str(raw.get("FilesystemType") or ""),
     )
-    if not ok:
-        return ("", "")
-    return (vol_buf.value.strip(), fs_buf.value.strip())
+    bus_proto = str(raw.get("BusProtocol") or "").strip().lower()
+    is_removable = bool(
+        raw.get("RemovableMediaOrExternalDevice")
+        or raw.get("Removable")
+        or raw.get("RemovableMedia")
+        or raw.get("Ejectable")
+        or (raw.get("Internal") is False)
+        or (bus_proto in _EXTERNAL_BUS_PROTOCOLS)
+    )
+    drive_type = "removable" if is_removable else "fixed"
+    mount_point = str(raw.get("MountPoint") or "").strip()
+    total_bytes = _first_positive_int(raw, ("TotalSize", "VolumeSize", "Size"))
+    free_bytes = _first_positive_int(
+        raw, ("APFSContainerFree", "FreeSpace", "VolumeFreeSpace")
+    )
+
+    return {
+        "label": label,
+        "filesystem": filesystem,
+        "drive_type": drive_type,
+        "mount_point": mount_point,
+        "total_bytes": total_bytes,
+        "free_bytes": free_bytes,
+    }
+
+
+def _default_diskutil_runner(mount_point: str) -> Optional[bytes]:
+    """Run ``diskutil info -plist <mount_point>`` on macOS; return None on non-macOS hosts."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        proc = subprocess.run(
+            ["diskutil", "info", "-plist", mount_point],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            return proc.stdout
+    except Exception:
+        pass
+    return None
 
 
 def _normalize_target_root(path: str) -> Path:
@@ -271,11 +313,34 @@ def _normalize_target_root(path: str) -> Path:
     return Path(raw)
 
 
+def _extract_macos_volume_root(path_str: str) -> Optional[str]:
+    norm = path_str.replace("\\", "/")
+    if norm.startswith("/Volumes/"):
+        parts = [p for p in norm.split("/") if p]
+        if len(parts) >= 2 and parts[0] == "Volumes":
+            return f"/Volumes/{parts[1]}"
+    return None
+
+
 def _volume_root_for_path(target: Path) -> str:
+    mac_vol = _extract_macos_volume_root(str(target))
+    if mac_vol:
+        return mac_vol
+
     resolved = target.resolve() if target.exists() else Path(os.path.abspath(str(target)))
+    mac_vol_resolved = _extract_macos_volume_root(str(resolved))
+    if mac_vol_resolved:
+        return mac_vol_resolved
+
     drive, _ = os.path.splitdrive(str(resolved))
     if drive:
         return drive + "\\"
+
+    probe = resolved
+    while probe != probe.parent:
+        if os.path.ismount(str(probe)):
+            return str(probe)
+        probe = probe.parent
     return str(resolved.anchor or resolved)
 
 
@@ -294,14 +359,46 @@ def _safe_disk_usage(target: Path) -> tuple[int, int]:
         return (0, 0)
 
 
-def inspect_usb_target(path: str) -> USBDriveInfo:
+def inspect_usb_target(
+    path: str,
+    *,
+    diskutil_runner: Optional[Callable[[str], Optional[bytes]]] = None,
+) -> USBDriveInfo:
     """Inspect a USB drive root or directory for filesystem compatibility and DJ databases."""
     target = _normalize_target_root(path)
     vol_root = _volume_root_for_path(target)
-    drive_code = _win32_get_drive_type(vol_root)
-    drive_type = _DRIVE_TYPE_NAMES.get(drive_code, "unknown")
-    label, filesystem = _win32_get_volume_info(vol_root)
-    total_bytes, free_bytes = _safe_disk_usage(target)
+    runner = diskutil_runner or _default_diskutil_runner
+
+    plist_bytes: Optional[bytes] = None
+    try:
+        plist_bytes = runner(vol_root)
+        if plist_bytes is None and str(target) != vol_root:
+            plist_bytes = runner(str(target))
+    except Exception:
+        plist_bytes = None
+
+    parsed: Optional[dict[str, Any]] = None
+    if plist_bytes:
+        try:
+            parsed = parse_diskutil_plist(plist_bytes)
+        except Exception:
+            parsed = None
+
+    disk_total, disk_free = _safe_disk_usage(target)
+    if parsed is not None:
+        label = parsed.get("label", "")
+        filesystem = parsed.get("filesystem", "")
+        drive_type = parsed.get("drive_type", "unknown")
+        total_bytes = parsed.get("total_bytes") or disk_total
+        free_bytes = parsed.get("free_bytes") or disk_free
+        display_vol = parsed.get("mount_point") or vol_root
+    else:
+        label = ""
+        filesystem = ""
+        drive_type = "unknown"
+        total_bytes = disk_total
+        free_bytes = disk_free
+        display_vol = vol_root
 
     rb_pdb = target / "PIONEER" / "rekordbox" / "export.pdb"
     rb_xml = target / "PIONEER" / "rekordbox" / "rekordbox.xml"
@@ -313,10 +410,18 @@ def inspect_usb_target(path: str) -> USBDriveInfo:
     engine_db_path = str(eng_db) if eng_db.is_file() else None
 
     warnings: list[str] = []
-    if filesystem.upper() == "NTFS":
+    fs_upper = filesystem.upper()
+    if fs_upper == "NTFS":
         warnings.append(
-            f"Drive '{vol_root}' uses NTFS filesystem: Pioneer CDJ/XDJ standalone players "
-            "require FAT32, exFAT, or HFS+ (NTFS is not supported on Pioneer hardware)."
+            f"Drive '{display_vol}' uses NTFS filesystem: macOS mounts NTFS read-only and "
+            "Pioneer CDJ/XDJ standalone players require FAT32, exFAT, or HFS+ "
+            "(reformat in Disk Utility before exporting)."
+        )
+    elif fs_upper == "APFS":
+        warnings.append(
+            f"Drive '{display_vol}' uses APFS filesystem: APFS is unsupported on Pioneer CDJ/XDJ "
+            "and Engine DJ standalone hardware. Reformat as FAT32, exFAT, or Mac OS Extended "
+            "(Journaled / HFS+) in Disk Utility."
         )
 
     return USBDriveInfo(
@@ -334,15 +439,54 @@ def inspect_usb_target(path: str) -> USBDriveInfo:
     )
 
 
-def detect_usb_drives() -> list[USBDriveInfo]:
-    """Detect mounted removable USB drives on Windows via Win32 ctypes."""
+def _is_boot_root_symlink(entry: Path) -> bool:
+    """Return True if ``entry`` is a symlink pointing to the root filesystem '/'."""
+    if not entry.is_symlink():
+        return False
+    try:
+        raw_target = os.readlink(entry)
+        if raw_target == "/":
+            return True
+        if str(entry.resolve()) == "/":
+            return True
+    except OSError:
+        return True
+    return False
+
+
+def detect_usb_drives(
+    *,
+    volumes_root: Optional[Path] = None,
+    diskutil_runner: Optional[Callable[[str], Optional[bytes]]] = None,
+) -> list[USBDriveInfo]:
+    """Detect mounted removable/external USB drives under /Volumes via macOS diskutil."""
+    scan_root = Path(volumes_root) if volumes_root is not None else Path("/Volumes")
+    if not scan_root.is_dir():
+        return []
+
+    allow_unknown_fallback = (
+        volumes_root is not None and diskutil_runner is None and sys.platform != "darwin"
+    )
     drives: list[USBDriveInfo] = []
-    for root in _win32_get_logical_drives():
-        if _win32_get_drive_type(root) != DRIVE_REMOVABLE:
+    try:
+        entries = sorted(scan_root.iterdir(), key=lambda p: p.name.lower())
+    except OSError:
+        return []
+
+    for vol in entries:
+        if vol.name.startswith("."):
             continue
-        if not os.path.exists(root):
+        if _is_boot_root_symlink(vol):
             continue
-        drives.append(inspect_usb_target(root))
+        if not vol.is_dir():
+            continue
+        info = inspect_usb_target(str(vol), diskutil_runner=diskutil_runner)
+        if info.drive_type == "removable":
+            drives.append(info)
+        elif allow_unknown_fallback and info.drive_type == "unknown":
+            if not info.label:
+                info.label = vol.name
+            drives.append(info)
     return drives
 
 
@@ -501,7 +645,7 @@ class DualUSBSyncEngine:
 
             raw_path = track.file_path or ""
             local_path_str = (
-                file_uri_to_windows_path(raw_path)
+                file_uri_to_path(raw_path)
                 if raw_path.lower().startswith("file://")
                 else raw_path
             )
@@ -896,7 +1040,7 @@ class DualUSBSyncEngine:
                 report.manifest_path = str(manifest_file)
                 payload = {
                     "schema_version": 1,
-                    "tool": "DJCU2-Win",
+                    "tool": "DJCU2-Mac",
                     "updated_at": report.finished_at,
                     "mode": options.mode.value,
                     "audio_subdir": options.audio_subdir,

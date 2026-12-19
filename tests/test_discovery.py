@@ -17,6 +17,7 @@ from djcu2.core.discovery import (
     DiscoveredTrack,
     DiscoverySource,
     build_store_search_links,
+    default_wishlist_path,
     discover_hidden_gems,
     discover_online_tracks,
     discover_similar_in_library,
@@ -55,7 +56,7 @@ def _mk_track(
 ) -> Track:
     return Track(
         track_id=tid,
-        file_path=file_path or f"C:/Music/{tid}.mp3",
+        file_path=file_path or f"/Users/DJ/Music/{tid}.mp3",
         title=title,
         artist=artist,
         genre=genre,
@@ -277,6 +278,10 @@ def test_crate_wishlist_roundtrip_and_exports(tmp_path: Path) -> None:
     assert len(rows) == 2
     assert rows[1][0] == "Moderat"
     assert rows[1][1] == "Bad Kingdom"
+
+    assert default_wishlist_path() == (
+        Path.home() / "Library" / "Application Support" / "DJCU2-Mac" / "wishlist.json"
+    )
 
     assert loaded.remove_item("deezer_1") is True
     assert len(loaded.items) == 0

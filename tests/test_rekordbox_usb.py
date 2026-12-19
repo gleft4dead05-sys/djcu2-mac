@@ -1031,3 +1031,38 @@ def test_hybrid_folder_tracks_and_orphan_cycle_resilience(tmp_path: Path) -> Non
     assert len(synthetic_lib.warnings) >= 2
 
 
+def test_macos_volumes_detect_and_posix_pdb_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from djcu2.adapters import base as adapter_base
+    from djcu2.adapters.rekordbox_usb import _from_pdb_file_path, _to_pdb_file_path
+
+    fake_vols = tmp_path / "Volumes"
+    usb_vol = fake_vols / "DJ_USB"
+    (usb_vol / "PIONEER" / "rekordbox").mkdir(parents=True)
+    (usb_vol / "PIONEER" / "rekordbox" / "export.pdb").write_bytes(b"PDB")
+    (fake_vols / ".Spotlight-V100").mkdir(parents=True)
+
+    monkeypatch.setattr(adapter_base, "DEFAULT_VOLUMES_ROOT", fake_vols)
+
+    detected = RekordboxUSBAdapter().detect_default_paths()
+    assert detected == [str(usb_vol)]
+
+    # macOS /Volumes/<USB>/Contents/... converts cleanly to /Contents/... and back
+    mac_usb = Path("/Volumes/DJ_USB")
+    assert (
+        _to_pdb_file_path("/Volumes/DJ_USB/Contents/Artist/Track.mp3", mac_usb)
+        == "/Contents/Artist/Track.mp3"
+    )
+    assert (
+        _from_pdb_file_path("/Contents/Artist/Track.mp3", mac_usb)
+        == "/Volumes/DJ_USB/Contents/Artist/Track.mp3"
+    )
+    # Off-USB macOS host paths stay intact on roundtrip
+    assert (
+        _from_pdb_file_path("/Users/DJ/Music/DJCU2_Demo/track.mp3", mac_usb)
+        == "/Users/DJ/Music/DJCU2_Demo/track.mp3"
+    )
+
+
+

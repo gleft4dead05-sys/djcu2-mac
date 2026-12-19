@@ -1,4 +1,4 @@
-"""PySide6 GUI integration tests for the Mashup & Transition Finder tab in DJCU2-Win."""
+"""PySide6 GUI integration tests for the Mashup & Transition Finder tab in DJCU2-Mac."""
 
 from __future__ import annotations
 

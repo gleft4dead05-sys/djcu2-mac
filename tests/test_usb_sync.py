@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import sqlite3
 import struct
 
@@ -29,13 +30,13 @@ from djcu2.core.model import (
     Track,
 )
 from djcu2.core.usb import (
-    DRIVE_FIXED,
-    DRIVE_REMOVABLE,
     DualUSBOptions,
     DualUSBSyncEngine,
     DualUSBSyncMode,
+    _volume_root_for_path,
     detect_usb_drives,
     inspect_usb_target,
+    parse_diskutil_plist,
 )
 
 
@@ -136,72 +137,190 @@ def _build_source_library(src_dir: Path) -> Library:
 
 
 # ---------------------------------------------------------------------------
-# Drive detection & NTFS warning tests
+# macOS /Volumes + diskutil plist parsing, NTFS & APFS warning tests
 # ---------------------------------------------------------------------------
 
 
-def test_drive_detection_and_ntfs_warning(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    usb_fat = tmp_path / "USB_FAT"
-    usb_ntfs = tmp_path / "USB_NTFS"
+def test_parse_diskutil_plist_variants() -> None:
+    fat_plist = plistlib.dumps(
+        {
+            "VolumeName": "DJ_USB",
+            "FilesystemName": "MS-DOS FAT32",
+            "FilesystemType": "msdos",
+            "RemovableMediaOrExternalDevice": True,
+            "BusProtocol": "USB",
+            "MountPoint": "/Volumes/DJ_USB",
+            "TotalSize": 64_000_000_000,
+            "FreeSpace": 32_000_000_000,
+        }
+    )
+    parsed_fat = parse_diskutil_plist(fat_plist)
+    assert parsed_fat["label"] == "DJ_USB"
+    assert parsed_fat["filesystem"] == "FAT32"
+    assert parsed_fat["drive_type"] == "removable"
+    assert parsed_fat["mount_point"] == "/Volumes/DJ_USB"
+    assert parsed_fat["total_bytes"] == 64_000_000_000
+    assert parsed_fat["free_bytes"] == 32_000_000_000
+
+    exfat_plist = plistlib.dumps(
+        {
+            "VolumeName": "EXFAT_STICK",
+            "FilesystemName": "ExFAT",
+            "FilesystemType": "exfat",
+            "Internal": False,
+            "VolumeSize": 128_000_000_000,
+            "VolumeFreeSpace": 100_000_000_000,
+        }
+    )
+    parsed_exfat = parse_diskutil_plist(exfat_plist)
+    assert parsed_exfat["filesystem"] == "exFAT"
+    assert parsed_exfat["drive_type"] == "removable"
+    assert parsed_exfat["total_bytes"] == 128_000_000_000
+    assert parsed_exfat["free_bytes"] == 100_000_000_000
+
+    hfs_plist = plistlib.dumps(
+        {
+            "VolumeName": "MAC_DJ",
+            "FilesystemName": "Case-sensitive Journaled HFS+",
+            "FilesystemType": "hfs",
+            "Ejectable": True,
+        }
+    )
+    assert parse_diskutil_plist(hfs_plist)["filesystem"] == "HFS+"
+    assert parse_diskutil_plist(hfs_plist)["drive_type"] == "removable"
+
+    apfs_plist = plistlib.dumps(
+        {
+            "VolumeName": "APFS_EXT",
+            "FilesystemName": "APFS",
+            "FilesystemType": "apfs",
+            "BusProtocol": "Thunderbolt",
+            "TotalSize": 500_000_000_000,
+            "APFSContainerFree": 250_000_000_000,
+        }
+    )
+    parsed_apfs = parse_diskutil_plist(apfs_plist)
+    assert parsed_apfs["filesystem"] == "APFS"
+    assert parsed_apfs["drive_type"] == "removable"
+    assert parsed_apfs["free_bytes"] == 250_000_000_000
+
+    internal_plist = plistlib.dumps(
+        {
+            "VolumeName": "Macintosh HD",
+            "FilesystemName": "APFS",
+            "FilesystemType": "apfs",
+            "Internal": True,
+            "Removable": False,
+            "RemovableMediaOrExternalDevice": False,
+            "Ejectable": False,
+            "BusProtocol": "Apple Fabric",
+        }
+    )
+    assert parse_diskutil_plist(internal_plist)["drive_type"] == "fixed"
+
+    assert _volume_root_for_path(Path("/Volumes/DJ_USB/Contents/Artist/song.mp3")) == "/Volumes/DJ_USB"
+    assert _volume_root_for_path(Path("/Volumes/DJ_USB")) == "/Volumes/DJ_USB"
+
+
+def test_drive_detection_and_ntfs_apfs_warnings(tmp_path: Path) -> None:
+    fake_volumes = tmp_path / "Volumes"
+    usb_fat = fake_volumes / "USB_FAT"
+    usb_ntfs = fake_volumes / "USB_NTFS"
+    usb_apfs = fake_volumes / "USB_APFS"
+    fixed_vol = fake_volumes / "INTERNAL_SSD"
+    hidden_dir = fake_volumes / ".Trashes"
+    stray_file = fake_volumes / "not_a_dir.txt"
+
     (usb_fat / "PIONEER" / "rekordbox").mkdir(parents=True)
     (usb_fat / "PIONEER" / "rekordbox" / "export.pdb").write_bytes(b"PDB")
     (usb_ntfs / "Engine Library" / "Database2").mkdir(parents=True)
     (usb_ntfs / "Engine Library" / "Database2" / "m.db").write_bytes(b"SQLITE")
+    usb_apfs.mkdir(parents=True)
+    fixed_vol.mkdir(parents=True)
+    hidden_dir.mkdir(parents=True)
+    stray_file.write_text("ignore", encoding="utf-8")
 
-    fat_root = str(usb_fat)
-    ntfs_root = str(usb_ntfs)
-    fixed_root = str(tmp_path / "FIXED")
-    missing_card_root = str(tmp_path / "EMPTY_READER")
+    plists = {
+        str(usb_fat): plistlib.dumps(
+            {
+                "VolumeName": "DJ_STICK",
+                "FilesystemName": "MS-DOS FAT32",
+                "FilesystemType": "msdos",
+                "RemovableMediaOrExternalDevice": True,
+                "MountPoint": "/Volumes/USB_FAT",
+                "TotalSize": 64_000_000_000,
+                "FreeSpace": 30_000_000_000,
+            }
+        ),
+        str(usb_ntfs): plistlib.dumps(
+            {
+                "VolumeName": "WIN_BACKUP",
+                "FilesystemName": "NTFS",
+                "FilesystemType": "ntfs",
+                "Internal": False,
+                "BusProtocol": "USB",
+                "MountPoint": "/Volumes/USB_NTFS",
+            }
+        ),
+        str(usb_apfs): plistlib.dumps(
+            {
+                "VolumeName": "MAC_SSD",
+                "FilesystemName": "APFS",
+                "FilesystemType": "apfs",
+                "RemovableMediaOrExternalDevice": True,
+                "BusProtocol": "USB",
+                "MountPoint": "/Volumes/USB_APFS",
+            }
+        ),
+        str(fixed_vol): plistlib.dumps(
+            {
+                "VolumeName": "InternalData",
+                "FilesystemName": "APFS",
+                "FilesystemType": "apfs",
+                "Internal": True,
+                "Removable": False,
+                "RemovableMediaOrExternalDevice": False,
+                "Ejectable": False,
+                "BusProtocol": "Apple Fabric",
+            }
+        ),
+    }
 
-    monkeypatch.setattr(
-        "djcu2.core.usb._win32_get_logical_drives",
-        lambda: [fixed_root, fat_root, ntfs_root, missing_card_root],
-    )
-    monkeypatch.setattr(
-        "djcu2.core.usb._win32_get_drive_type",
-        lambda root: DRIVE_FIXED if root == fixed_root else DRIVE_REMOVABLE,
-    )
+    def _fake_diskutil(mount_point: str) -> bytes | None:
+        return plists.get(mount_point)
 
-    def _fake_vol_info(root: str) -> tuple[str, str]:
-        if root.rstrip("\\").lower() in str(usb_fat).lower():
-            return ("DJ_STICK", "FAT32")
-        if root.rstrip("\\").lower() in str(usb_ntfs).lower():
-            return ("WIN_BACKUP", "NTFS")
-        return ("SYS", "NTFS")
-
-    monkeypatch.setattr("djcu2.core.usb._win32_get_volume_info", _fake_vol_info)
-    monkeypatch.setattr(
-        "djcu2.core.usb._volume_root_for_path",
-        lambda p: str(p),
-    )
-
-    drives = detect_usb_drives()
+    drives = detect_usb_drives(volumes_root=fake_volumes, diskutil_runner=_fake_diskutil)
     roots = [d.root_path for d in drives]
-    assert fat_root in roots
-    assert ntfs_root in roots
-    assert fixed_root not in roots
-    assert missing_card_root not in roots
+    assert str(usb_fat) in roots
+    assert str(usb_ntfs) in roots
+    assert str(usb_apfs) in roots
+    assert str(fixed_vol) not in roots
+    assert str(hidden_dir) not in roots
+    assert str(stray_file) not in roots
 
-    fat_info = next(d for d in drives if d.root_path == fat_root)
+    fat_info = next(d for d in drives if d.root_path == str(usb_fat))
     assert fat_info.filesystem == "FAT32"
     assert fat_info.label == "DJ_STICK"
     assert fat_info.drive_type == "removable"
     assert fat_info.has_rekordbox is True
     assert fat_info.has_engine_dj is False
     assert fat_info.warnings == []
-    assert fat_info.total_bytes > 0
+    assert fat_info.total_bytes == 64_000_000_000
+    assert fat_info.free_bytes == 30_000_000_000
 
-    ntfs_info = next(d for d in drives if d.root_path == ntfs_root)
+    ntfs_info = next(d for d in drives if d.root_path == str(usb_ntfs))
     assert ntfs_info.filesystem == "NTFS"
     assert ntfs_info.has_engine_dj is True
     assert ntfs_info.has_rekordbox is False
-    assert any("NTFS" in w and "FAT32" in w for w in ntfs_info.warnings)
+    assert any("NTFS" in w and "FAT32" in w and "read-only" in w for w in ntfs_info.warnings)
 
-    # inspect_usb_target on non-existent subfolder still succeeds cleanly
+    apfs_info = next(d for d in drives if d.root_path == str(usb_apfs))
+    assert apfs_info.filesystem == "APFS"
+    assert any("APFS" in w and "Disk Utility" in w and "FAT32" in w for w in apfs_info.warnings)
+
+    # inspect_usb_target on non-existent subfolder still succeeds cleanly via disk_usage fallback
     new_sub = tmp_path / "future_usb"
-    info_new = inspect_usb_target(str(new_sub))
+    info_new = inspect_usb_target(str(new_sub), diskutil_runner=lambda _: None)
     assert info_new.total_bytes > 0
     assert info_new.has_rekordbox is False
     assert info_new.has_engine_dj is False
@@ -339,7 +458,7 @@ def test_dual_usb_sync_single_copy_incremental_backups_and_dry_run(tmp_path: Pat
     report_dict = report.to_dict()
     json.dumps(report_dict)
     md = report.to_markdown()
-    assert "Dual USB Sync Report" in md
+    assert "# DJCU2-Mac Dual USB Sync Report" in md
     assert "Rekordbox USB" in md
     assert "Engine DJ" in md
 
@@ -522,13 +641,34 @@ def test_add_rekordbox_to_engine_usb_keeps_engine_read_only(tmp_path: Path) -> N
 def test_cli_usb_drives_inspect_and_sync(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    usb_root = tmp_path / "cli_usb"
-    usb_root.mkdir()
+    fake_volumes = tmp_path / "Volumes"
+    usb_root = fake_volumes / "CLI_USB"
+    usb_root.mkdir(parents=True)
 
-    monkeypatch.setattr("djcu2.core.usb._win32_get_logical_drives", lambda: [str(usb_root)])
-    monkeypatch.setattr("djcu2.core.usb._win32_get_drive_type", lambda _: DRIVE_REMOVABLE)
-    monkeypatch.setattr("djcu2.core.usb._win32_get_volume_info", lambda _: ("CLI_USB", "exFAT"))
-    monkeypatch.setattr("djcu2.core.usb._volume_root_for_path", lambda p: str(p))
+    cli_plist = plistlib.dumps(
+        {
+            "VolumeName": "CLI_USB",
+            "FilesystemName": "ExFAT",
+            "FilesystemType": "exfat",
+            "RemovableMediaOrExternalDevice": True,
+            "BusProtocol": "USB",
+            "MountPoint": "/Volumes/CLI_USB",
+        }
+    )
+
+    def _fake_runner(mount_point: str) -> bytes | None:
+        if mount_point == str(usb_root):
+            return cli_plist
+        return None
+
+    monkeypatch.setattr(
+        "djcu2.cli.detect_usb_drives",
+        lambda: detect_usb_drives(volumes_root=fake_volumes, diskutil_runner=_fake_runner),
+    )
+    monkeypatch.setattr(
+        "djcu2.cli.inspect_usb_target",
+        lambda p: inspect_usb_target(p, diskutil_runner=_fake_runner),
+    )
 
     assert cli_main(["usb", "drives", "--json"]) == 0
     drives_out = json.loads(capsys.readouterr().out)

@@ -14,7 +14,7 @@ import pytest
 from djcu2 import adapters as adapter_registry
 from djcu2.adapters.base import AdapterCapabilities, BaseAdapter
 from djcu2.cli import main as cli_main
-from djcu2.core.backup import BackupManager
+from djcu2.core.backup import BackupManager, default_backup_root
 from djcu2.core.demo import create_demo_library
 from djcu2.core.engine import ConversionEngine
 from djcu2.core.mik import MixedInKeyEnricher
@@ -36,11 +36,15 @@ from djcu2.core.model import (
 from djcu2.core.translate import (
     apply_path_remaps,
     engine_ordinal_to_key,
+    file_uri_to_macos_path,
+    file_uri_to_path,
     file_uri_to_windows_path,
     key_to_engine_ordinal,
     key_to_traktor_index,
+    macos_path_to_file_uri,
     nearest_rekordbox_color,
     normalize_key,
+    path_to_file_uri,
     prepare_library_for_conversion,
     traktor_index_to_key,
     windows_path_to_file_uri,
@@ -114,20 +118,26 @@ def test_cue_and_beatgrid_properties() -> None:
 
 
 def test_track_canonical_path_and_library_filtering() -> None:
-    t1 = Track(track_id="1", file_path=r"C:\Music\House\Track A.mp3", title="A")
+    t1 = Track(track_id="1", file_path="/Users/dj/Music/House/Track A.mp3", title="A")
     t2 = Track(track_id="2", file_path=r"C:\Music\Techno\Track B.mp3", title="B")
     t3 = Track(track_id="3", file_path=r"\\NAS\Audio\Track C.flac", title="C")
-    assert t1.canonical_path_key() == "c:/music/house/track a.mp3"
+    t4 = Track(track_id="4", file_path="/Volumes/DJ_USB/Contents/Track D.mp3", title="D")
+    assert t1.canonical_path_key() == "/users/dj/music/house/track a.mp3"
+    assert t2.canonical_path_key() == "c:/music/techno/track b.mp3"
     assert t3.canonical_path_key() == "//nas/audio/track c.flac"
+    assert t4.canonical_path_key() == "/volumes/dj_usb/contents/track d.mp3"
 
     lib = Library(source_format=FormatId.REKORDBOX_XML)
     lib.add_track(t1)
     lib.add_track(t2)
     lib.add_track(t3)
+    lib.add_track(t4)
 
-    assert lib.find_track_by_path("file://localhost/C:/Music/House/Track%20A.mp3") == t1
+    assert lib.find_track_by_path("file://localhost/Users/dj/Music/House/Track%20A.mp3") == t1
+    assert lib.find_track_by_path("file://localhost/C:/Music/Techno/Track%20B.mp3") == t2
     assert lib.find_track_by_path(r"c:/music/techno/track b.mp3") == t2
-    assert lib.find_track_by_path(r"C:\missing.mp3") is None
+    assert lib.find_track_by_path("file://localhost/Volumes/DJ_USB/Contents/Track%20D.mp3") == t4
+    assert lib.find_track_by_path("/Users/dj/missing.mp3") is None
 
     p_house = PlaylistNode(name="House", track_ids=["1"])
     p_tech = PlaylistNode(name="Techno", track_ids=["2"])
@@ -179,6 +189,7 @@ def test_conversion_report_serialization() -> None:
     assert d["source_format"] == "rekordbox_xml"
     assert d["results"][0]["target_format"] == "traktor_nml"
     md = report.to_markdown()
+    assert "DJCU2-Mac Conversion Report" in md
     assert "DRY-RUN OK" in md
     assert "traktor_nml" in md
 
@@ -220,16 +231,38 @@ def test_color_uri_and_path_remap() -> None:
     rb_red = nearest_rekordbox_color(RGBColor(240, 35, 42))
     assert rb_red == RGBColor(230, 40, 40)
 
+    # Native macOS POSIX paths <-> file://localhost/ URIs
+    mac_path = "/Users/dj/Music/foo bar.mp3"
+    mac_uri = path_to_file_uri(mac_path)
+    assert mac_uri == "file://localhost/Users/dj/Music/foo%20bar.mp3"
+    assert macos_path_to_file_uri(mac_path) == mac_uri
+    assert file_uri_to_path(mac_uri) == mac_path
+    assert file_uri_to_macos_path(mac_uri) == mac_path
+
+    vol_path = "/Volumes/DJ_USB/Contents/track.mp3"
+    vol_uri = path_to_file_uri(vol_path)
+    assert vol_uri == "file://localhost/Volumes/DJ_USB/Contents/track.mp3"
+    assert file_uri_to_path(vol_uri) == vol_path
+
+    # Windows paths & URIs remain supported for cross-platform migration
     win_path = r"C:\Users\DJ\Music\My Track #1.mp3"
     uri = windows_path_to_file_uri(win_path)
     assert uri == "file://localhost/C:/Users/DJ/Music/My%20Track%20%231.mp3"
+    assert path_to_file_uri(r"C:\Music\foo.mp3") == "file://localhost/C:/Music/foo.mp3"
+    assert file_uri_to_path("file://localhost/C:/Music/foo.mp3") == "C:/Music/foo.mp3"
     assert file_uri_to_windows_path(uri) == win_path
 
     remapped = apply_path_remaps(
+        "/Users/DJ/Music/DJCU2_Demo/Sets/Track.mp3",
+        [PathRemapRule("/Users/DJ/Music/DJCU2_Demo", "/Volumes/GigUSB")],
+    )
+    assert remapped == "/Volumes/GigUSB/Sets/Track.mp3"
+
+    remapped_win = apply_path_remaps(
         r"D:\OldDrive\Sets\Track.mp3",
         [PathRemapRule(r"d:\olddrive", r"E:\NewSSD")],
     )
-    assert remapped == r"E:\NewSSD\Sets\Track.mp3"
+    assert remapped_win == r"E:\NewSSD\Sets\Track.mp3"
 
 
 def test_prepare_library_for_conversion() -> None:
@@ -241,12 +274,12 @@ def test_prepare_library_for_conversion() -> None:
         include_ratings_plays=False,
         key_format="open_key",
         cue_offset_ms=26.0,
-        path_remaps=[PathRemapRule(r"C:\Users\DJ\Music\DemoCollection", r"D:\GigUSB")],
+        path_remaps=[PathRemapRule("/Users/DJ/Music/DJCU2_Demo", "/Volumes/GigUSB")],
     )
     prepared = prepare_library_for_conversion(lib, opts)
     assert len(prepared.tracks) == 3
     t101 = prepared.tracks["101"]
-    assert t101.file_path == r"D:\GigUSB\House\Velvet_Horizon_Midnight_Groove.mp3"
+    assert t101.file_path == "/Volumes/GigUSB/House/Velvet_Horizon_Midnight_Groove.mp3"
     assert t101.musical_key == "1m"
     assert t101.color is None
     assert t101.rating == 0
@@ -326,6 +359,15 @@ def test_mik_enricher_mp3_and_flac(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_default_backup_root_macos_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DJCU2_BACKUP_DIR", raising=False)
+    root = default_backup_root()
+    assert root == Path.home() / "Library" / "Application Support" / "DJCU2-Mac" / "backups"
+
+    monkeypatch.setenv("DJCU2_BACKUP_DIR", "/tmp/custom_djcu2_backups")
+    assert default_backup_root() == Path("/tmp/custom_djcu2_backups")
+
+
 def test_backup_manager_file_and_dir(tmp_path: Path) -> None:
     backup_dir = tmp_path / "backups"
     mgr = BackupManager(str(backup_dir))
@@ -369,6 +411,8 @@ def test_backup_manager_file_and_dir(tmp_path: Path) -> None:
 def test_demo_library_structure() -> None:
     lib = create_demo_library()
     assert len(lib.tracks) == 12
+    assert lib.source_path.startswith("/Users/DJ/Music/DJCU2_Demo/")
+    assert all(t.file_path.startswith("/Users/DJ/Music/DJCU2_Demo/") for t in lib.tracks.values())
     playlists = list(lib.root_playlist.iter_playlists())
     paths = [p for p, _ in playlists]
     assert paths == [

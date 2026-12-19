@@ -202,7 +202,9 @@ class MusicDiscoveryPanel(QWidget):
         folder_row.setSpacing(8)
         folder_row.addWidget(QLabel("Local Audio Folder:"))
         self.folder_edit = QLineEdit()
-        self.folder_edit.setPlaceholderText("Pick a local music/downloads folder to find tracks not yet in your DJ library...")
+        self.folder_edit.setPlaceholderText(
+            "Pick a local music/downloads folder (e.g. /Users/dj/Music) to find tracks not yet in your DJ library..."
+        )
         folder_row.addWidget(self.folder_edit, 1)
         self.folder_browse_btn = QPushButton("Browse...")
         self.folder_browse_btn.clicked.connect(self._on_browse_folder)

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import copy
-import ntpath
 import os
 from pathlib import Path
+import posixpath
 from typing import Optional
 from urllib.parse import unquote
 import xml.etree.ElementTree as ET
@@ -27,10 +27,10 @@ from djcu2.core.model import (
 )
 from djcu2.core.translate import (
     apply_path_remaps,
-    file_uri_to_windows_path,
+    file_uri_to_path,
     nearest_rekordbox_color,
     normalize_key,
-    windows_path_to_file_uri,
+    path_to_file_uri,
 )
 
 PRODUCT_NAME = "rekordbox"
@@ -92,7 +92,7 @@ def _parse_rgb_attrs(el: ET.Element) -> Optional[RGBColor]:
 
 
 def _kind_for_path(path: str) -> str:
-    ext = ntpath.splitext(path or "")[1].lower()
+    ext = posixpath.splitext((path or "").replace("\\", "/"))[1].lower()
     if ext in _KIND_BY_EXT:
         return _KIND_BY_EXT[ext]
     return f"{ext[1:].upper()} File" if ext else ""
@@ -122,7 +122,7 @@ def _location_to_path(location: str) -> str:
     if low.startswith("file://") and not low.startswith("file:///") and not low.startswith("file://localhost"):
         body = unquote(s[7:])
         return "\\\\" + body.lstrip("/").replace("/", "\\")
-    return file_uri_to_windows_path(s)
+    return file_uri_to_path(s)
 
 
 def _parse_track_element(el: ET.Element) -> Track:
@@ -477,7 +477,7 @@ def _build_track_element(
         el.set("PlayCount", "0")
         el.set("Rating", "0")
 
-    el.set("Location", windows_path_to_file_uri(track.file_path))
+    el.set("Location", path_to_file_uri(track.file_path))
     el.set("Remixer", track.remixer or "")
     key_str = normalize_key(track.musical_key, options.key_format) if track.musical_key else ""
     el.set("Tonality", key_str or track.musical_key or "")
@@ -989,29 +989,24 @@ class RekordboxXMLAdapter(BaseAdapter):
         )
 
     def detect_default_paths(self) -> list[str]:
-        """Auto-detect existing Rekordbox XML paths on Windows (strictly read-only)."""
-        candidates: list[Path] = []
-        appdata = os.environ.get("APPDATA")
-        if appdata:
-            rb_dir = Path(appdata) / "Pioneer" / "rekordbox"
-            if rb_dir.is_dir():
-                candidates.append(rb_dir / "rekordbox.xml")
-                for xml_file in sorted(rb_dir.glob("*.xml")):
+        """Auto-detect existing Rekordbox XML paths on macOS (strictly read-only)."""
+        home = Path.home()
+        pioneer_dir = home / "Library" / "Pioneer"
+        candidates: list[Path] = [
+            pioneer_dir / "rekordbox" / "rekordbox.xml",
+            pioneer_dir / "rekordbox6" / "rekordbox.xml",
+            pioneer_dir / "rekordbox7" / "rekordbox.xml",
+            home / "Documents" / "rekordbox.xml",
+            home / "Music" / "rekordbox.xml",
+            home / "Desktop" / "rekordbox.xml",
+            home / "Documents" / "djcu-rekordbox.xml",
+        ]
+        for sub in ("rekordbox", "rekordbox6", "rekordbox7", "rekordbox 6", "rekordbox 7", "share"):
+            sub_dir = pioneer_dir / sub
+            if sub_dir.is_dir():
+                for xml_file in sorted(sub_dir.glob("*.xml")):
                     if xml_file.name.lower() != "rekordbox.settings":
                         candidates.append(xml_file)
-                for sub in ("rekordbox 6", "rekordbox 7", "share"):
-                    sub_dir = rb_dir / sub
-                    if sub_dir.is_dir():
-                        for xml_file in sorted(sub_dir.glob("*.xml")):
-                            candidates.append(xml_file)
-
-        home = Path.home()
-        for rel in (
-            Path("Documents") / "rekordbox.xml",
-            Path("Music") / "rekordbox.xml",
-            Path("Documents") / "djcu-rekordbox.xml",
-        ):
-            candidates.append(home / rel)
 
         seen: set[str] = set()
         found: list[str] = []

@@ -1,4 +1,4 @@
-"""PySide6 GUI tests for DJCU2-Win."""
+"""PySide6 GUI tests for DJCU2-Mac."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from djcu2.core.model import (
     TargetResult,
 )
 from djcu2.gui.main_window import MainWindow
-from djcu2.gui.theme import apply_dark_title_bar, apply_theme, get_stylesheet
+from djcu2.gui.theme import apply_dark_title_bar, apply_macos_appearance, apply_theme, get_stylesheet
 from djcu2.gui.widgets import (
     BackupManagerDialog,
     ConversionReportDialog,
@@ -58,9 +58,22 @@ def test_mainwindow_creation_and_theme(qapp: QApplication, tmp_path: Path) -> No
     try:
         assert win.width() == 1280
         assert win.height() == 820
+        assert "DJCU2-Mac" in win.windowTitle()
         assert set(win.target_cards.keys()) == set(FormatId)
         assert "QMainWindow" in get_stylesheet()
-        # Safe on offscreen/Windows
+        assert "-apple-system" in get_stylesheet()
+        # Native macOS menu bar with File / View / Tools menus
+        menu_titles = [a.text() for a in win.menuBar().actions()]
+        assert "File" in menu_titles
+        assert "View" in menu_titles
+        assert "Tools" in menu_titles
+        assert len(win.view_tab_actions) == 5
+        win.view_tab_actions[2].trigger()
+        assert win.mode_tabs.currentIndex() == 2
+        win.view_tab_actions[0].trigger()
+        assert win.mode_tabs.currentIndex() == 0
+        # Safe on offscreen/macOS/Windows
+        apply_macos_appearance(win)
         apply_dark_title_bar(win)
     finally:
         win.close()
@@ -194,11 +207,11 @@ def test_dry_run_and_real_conversion_to_tmp_path(qapp: QApplication, tmp_path: P
 
 def test_dialogs_path_remap_backup_and_report(qapp: QApplication, tmp_path: Path) -> None:
     # PathRemapDialog
-    dlg_remap = PathRemapDialog([PathRemapRule("/Users/dj/Music", "D:\\DJMusic")])
-    dlg_remap._append_row("/Volumes/USB", "E:\\USB")
+    dlg_remap = PathRemapDialog([PathRemapRule("/Users/dj/Music", "/Volumes/DJ_USB/Music")])
+    dlg_remap._append_row("/Volumes/OldUSB", "/Volumes/DJ_USB")
     rules = dlg_remap.get_rules()
     assert len(rules) == 2
-    assert rules[1].target_prefix == "E:\\USB"
+    assert rules[1].target_prefix == "/Volumes/DJ_USB"
 
     # BackupManagerDialog
     sample_file = tmp_path / "library.xml"
@@ -240,7 +253,7 @@ def test_dialogs_path_remap_backup_and_report(qapp: QApplication, tmp_path: Path
     dlg_rep.export_json(str(json_out))
     dlg_rep.export_markdown(str(md_out))
     assert json.loads(json_out.read_text(encoding="utf-8"))["selected_tracks"] == 12
-    assert "DJCU2-Win Conversion Report" in md_out.read_text(encoding="utf-8")
+    assert "DJCU2-Mac Conversion Report" in md_out.read_text(encoding="utf-8")
 
 
 def test_scan_worker_reads_exported_library(qapp: QApplication, tmp_path: Path) -> None:

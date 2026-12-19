@@ -86,6 +86,16 @@ def test_find_ffmpeg_supports_loudnorm() -> None:
     assert ffmpeg.is_file()
 
 
+def test_subprocess_kwargs_omits_creationflags_on_posix(monkeypatch: pytest.MonkeyPatch) -> None:
+    from djcu2.core import loudness as loudness_mod
+    from djcu2.core import waveform as waveform_mod
+
+    monkeypatch.setattr(loudness_mod.os, "name", "posix")
+    monkeypatch.setattr(waveform_mod.os, "name", "posix")
+    assert loudness_mod._subprocess_kwargs() == {}
+    assert waveform_mod._subprocess_kwargs() == {}
+
+
 def test_math_and_parse_loudnorm_json() -> None:
     assert compute_gain_db(-20.0, -9.0) == pytest.approx(11.0, abs=0.01)
     assert compute_gain_db(-5.0, -9.0) == pytest.approx(-4.0, abs=0.01)

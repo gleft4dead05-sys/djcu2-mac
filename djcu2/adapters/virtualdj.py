@@ -149,10 +149,11 @@ class VirtualDJAdapter(BaseAdapter):
     )
 
     def detect_default_paths(self) -> list[str]:
+        """Detect existing VirtualDJ directories on macOS (read-only)."""
+        home = Path.home()
         candidates = [
-            Path.home() / "Documents" / "VirtualDJ",
-            Path(os.path.expandvars(r"%USERPROFILE%\Documents\VirtualDJ")),
-            Path(os.path.expandvars(r"%USERPROFILE%\OneDrive\Documents\VirtualDJ")),
+            home / "Library" / "Application Support" / "VirtualDJ",
+            home / "Documents" / "VirtualDJ",
         ]
         found: list[str] = []
         seen: set[str] = set()
@@ -166,7 +167,7 @@ class VirtualDJAdapter(BaseAdapter):
     def default_export_path(self, base_dir: Optional[str] = None) -> str:
         if base_dir:
             return str(Path(base_dir) / "VirtualDJ")
-        return str(Path.home() / "Documents" / "VirtualDJ")
+        return str(Path.home() / "Library" / "Application Support" / "VirtualDJ")
 
     def _resolve_paths(self, path_str: str) -> tuple[Path, Path]:
         p = Path(path_str)

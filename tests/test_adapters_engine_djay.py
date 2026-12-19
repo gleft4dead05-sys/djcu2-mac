@@ -1049,4 +1049,79 @@ def test_engine_dj_out_of_id_order_linked_lists_and_incremental_merge(tmp_path: 
     con.close()
 
 
+def test_macos_detect_paths_and_posix_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from djcu2.adapters import base as adapter_base
+
+    fake_home = tmp_path / "MacHome"
+    fake_vols = tmp_path / "Volumes"
+
+    # Engine DJ: ~/Music/Engine Library + /Volumes/DENON_USB/Engine Library
+    home_eng = fake_home / "Music" / "Engine Library"
+    (home_eng / "Database2").mkdir(parents=True)
+    (home_eng / "Database2" / "m.db").write_bytes(b"")
+    usb_eng = fake_vols / "DENON_USB" / "Engine Library"
+    (usb_eng / "Database2").mkdir(parents=True)
+    (usb_eng / "Database2" / "m.db").write_bytes(b"")
+
+    # djay Pro: ~/Music/djay/... and ~/Library/Group Containers/...
+    djay_music = fake_home / "Music" / "djay" / "djay Media Library.djayMediaLibrary"
+    djay_music.mkdir(parents=True)
+    djay_db = djay_music / "MediaLibrary.db"
+    djay_db.write_bytes(b"")
+    djay_group = (
+        fake_home
+        / "Library"
+        / "Group Containers"
+        / "VJXTL73S8G.com.algoriddim.djay-pro-mac"
+        / "Library"
+        / "Application Support"
+        / "Algoriddim"
+        / "djay Media Library.djayMediaLibrary"
+    )
+    djay_group.mkdir(parents=True)
+
+    # Apple Music / iTunes XML
+    am_xml = fake_home / "Music" / "Music" / "Library.xml"
+    am_xml.parent.mkdir(parents=True)
+    am_xml.write_text("<plist/>", encoding="utf-8")
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    monkeypatch.setattr(adapter_base, "DEFAULT_VOLUMES_ROOT", fake_vols)
+
+    eng_detected = EngineDJAdapter().detect_default_paths()
+    assert str(home_eng) in eng_detected
+    assert str(usb_eng) in eng_detected
+
+    djay_detected = DjayProAdapter().detect_default_paths()
+    assert str(djay_music) in djay_detected
+    assert str(djay_db) in djay_detected
+    assert str(djay_group) in djay_detected
+
+    itunes_detected = ITunesXMLAdapter().detect_default_paths()
+    assert str(am_xml) in itunes_detected
+
+    # ITunesXMLAdapter macOS POSIX URI roundtrip
+    mac_lib = Library(source_format=FormatId.ITUNES_XML)
+    mac_lib.add_track(
+        Track(track_id="m1", file_path="/Users/dj/Music/House/Groove Track.mp3", title="Groove", bpm=124.0)
+    )
+    out_plist = tmp_path / "mac_music.xml"
+    assert ITunesXMLAdapter().write(mac_lib, str(out_plist), ConversionOptions(incremental_merge=False)).success
+    with open(out_plist, "rb") as fh:
+        raw_pl = plistlib.load(fh)
+    assert raw_pl["Tracks"]["1"]["Location"] == "file://localhost/Users/dj/Music/House/Groove%20Track.mp3"
+    read_back = ITunesXMLAdapter().read(str(out_plist))
+    assert read_back.find_track_by_path("/Users/dj/Music/House/Groove Track.mp3") is not None
+
+    # DJCUArchiveAdapter writes DJCU2-Mac creator metadata
+    arc_path = tmp_path / "mac_creator.djcu"
+    assert DJCUArchiveAdapter().write(mac_lib, str(arc_path), ConversionOptions(incremental_merge=False)).success
+    with zipfile.ZipFile(arc_path, "r") as zf:
+        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+    assert manifest["created_by"] == "DJCU2-Mac"
+
+
+
 

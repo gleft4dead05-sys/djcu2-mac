@@ -47,7 +47,7 @@ from djcu2.core.usb import (
     detect_usb_drives,
     inspect_usb_target,
 )
-from djcu2.gui.theme import COLORS, apply_dark_title_bar
+from djcu2.gui.theme import COLORS, apply_macos_appearance
 from djcu2.gui.widgets import make_badge
 
 _DEFAULT_ESTIMATED_TRACK_BYTES = 10 * 1024 * 1024  # 10 MB fallback when track size is unknown
@@ -169,7 +169,7 @@ class DualUSBReportDialog(QDialog):
         self.resize(980, 580)
         self.setAutoFillBackground(True)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        apply_dark_title_bar(self)
+        apply_macos_appearance(self)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -487,8 +487,8 @@ class DualUSBPanel(QWidget):
         hdr_row.addWidget(subtitle)
         hdr_row.addStretch()
 
-        self.rescan_btn = QPushButton("Re-Scan USBs")
-        self.rescan_btn.setToolTip("Scan connected Windows removable/USB drives (read-only)")
+        self.rescan_btn = QPushButton("Detect USB Drives")
+        self.rescan_btn.setToolTip("Scan removable USB drives mounted under /Volumes via diskutil")
         self.rescan_btn.clicked.connect(self.refresh_usb_drives)
         hdr_row.addWidget(self.rescan_btn)
 
@@ -510,7 +510,7 @@ class DualUSBPanel(QWidget):
 
         sel_row.addWidget(QLabel("Target Root:"))
         self.usb_path_edit = QLineEdit()
-        self.usb_path_edit.setPlaceholderText("Select a USB drive or browse to a USB root folder...")
+        self.usb_path_edit.setPlaceholderText("/Volumes/DJ_USB")
         self.usb_path_edit.textChanged.connect(self._on_path_text_changed)
         sel_row.addWidget(self.usb_path_edit, 3)
 
@@ -887,7 +887,9 @@ class DualUSBPanel(QWidget):
             self.set_target_path(str(root))
 
     def _on_browse_folder(self) -> None:
-        start_dir = self.usb_path_edit.text().strip() or str(Path.home())
+        volumes_dir = Path("/Volumes")
+        default_dir = str(volumes_dir) if volumes_dir.is_dir() else str(Path.home())
+        start_dir = self.usb_path_edit.text().strip() or default_dir
         chosen = QFileDialog.getExistingDirectory(
             self, "Select Target USB Drive or Folder", start_dir
         )
@@ -945,17 +947,39 @@ class DualUSBPanel(QWidget):
 
         fs_upper = (info.filesystem or "Unknown").upper()
         is_ntfs = "NTFS" in fs_upper
-        if is_ntfs:
+        is_apfs = "APFS" in fs_upper
+        if is_ntfs or is_apfs:
+            fs_label = "APFS" if is_apfs else "NTFS"
             _set_badge_state(
                 self.fs_badge,
-                f"⚠ {fs_upper} (NOT CDJ-COMPATIBLE)",
+                f"⚠ {info.filesystem or fs_label} (NOT CDJ-COMPATIBLE)",
                 "danger",
-                "Pioneer CDJs and Engine DJ hardware require FAT32 or exFAT (NTFS is not supported on standalone players).",
+                (
+                    f"{fs_label} is not supported on Pioneer CDJ/XDJ or Denon Engine OS standalone players. "
+                    "Format as FAT32 (MS-DOS), exFAT, or Mac OS Extended (Journaled / HFS+) in Disk Utility."
+                ),
             )
-        elif fs_upper in ("FAT32", "FAT", "MSDOS"):
-            _set_badge_state(self.fs_badge, fs_upper, "success", "FAT32 is universally supported by Pioneer CDJ & Engine DJ.")
-        elif fs_upper == "EXFAT":
-            _set_badge_state(self.fs_badge, "exFAT", "accent", "exFAT is supported by modern Pioneer CDJ-3000/XDJ and Engine DJ.")
+        elif any(tok in fs_upper for tok in ("FAT32", "FAT", "MS-DOS", "MSDOS")):
+            _set_badge_state(
+                self.fs_badge,
+                info.filesystem or fs_upper,
+                "success",
+                "FAT32 (MS-DOS) is universally supported by Pioneer CDJ & Engine DJ.",
+            )
+        elif "EXFAT" in fs_upper:
+            _set_badge_state(
+                self.fs_badge,
+                "exFAT",
+                "accent",
+                "exFAT is supported by modern Pioneer CDJ-3000/XDJ and Engine DJ.",
+            )
+        elif "HFS" in fs_upper or "MAC OS EXTENDED" in fs_upper:
+            _set_badge_state(
+                self.fs_badge,
+                info.filesystem or "HFS+",
+                "success",
+                "Mac OS Extended (Journaled / HFS+) is supported by Pioneer CDJ/XDJ players.",
+            )
         else:
             _set_badge_state(self.fs_badge, info.filesystem or "Unknown", "neutral")
 
@@ -997,11 +1021,25 @@ class DualUSBPanel(QWidget):
             self.free_space_label.setText("Free Space: —")
 
         warnings = list(info.warnings)
+        disk_util_hint = (
+            "Format as FAT32 (MS-DOS), exFAT, or Mac OS Extended (Journaled / HFS+) in Disk Utility."
+        )
+        if is_apfs and not any("apfs" in w.lower() for w in warnings):
+            warnings.insert(
+                0,
+                f"APFS filesystem detected: Pioneer CDJ/XDJ players and Denon Engine OS do not support APFS. {disk_util_hint}",
+            )
+        elif is_apfs and not any("disk utility" in w.lower() for w in warnings):
+            warnings.append(disk_util_hint)
+
         if is_ntfs and not any("ntfs" in w.lower() for w in warnings):
             warnings.insert(
                 0,
-                "NTFS filesystem detected: Pioneer CDJ/XDJ players and Denon Engine OS require FAT32 or exFAT.",
+                f"NTFS filesystem detected: macOS mounts NTFS read-only and standalone CDJ/Engine players do not support NTFS. {disk_util_hint}",
             )
+        elif is_ntfs and not any("disk utility" in w.lower() for w in warnings):
+            warnings.append(disk_util_hint)
+
         if warnings:
             self.drive_warning_label.setText("⚠ " + " | ".join(warnings))
             self.drive_warning_label.setVisible(True)

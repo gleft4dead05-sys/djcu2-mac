@@ -29,7 +29,7 @@ def create_demo_library() -> Library:
     """Create a 12-track demo Library with nested playlists, cues, loops, and static/dynamic beatgrids."""
     lib = Library(
         source_format=FormatId.REKORDBOX_XML,
-        source_path=r"C:\Users\DJ\Music\DemoCollection\rekordbox_demo.xml",
+        source_path="/Users/DJ/Music/DJCU2_Demo/rekordbox_demo.xml",
         metadata={"demo": True, "djcu2_version": "2.0.0"},
     )
 
@@ -37,7 +37,7 @@ def create_demo_library() -> Library:
         # --- House (3 tracks) ---
         Track(
             track_id="101",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\House\Velvet_Horizon_Midnight_Groove.mp3",
+            file_path="/Users/DJ/Music/DJCU2_Demo/House/Velvet_Horizon_Midnight_Groove.mp3",
             title="Midnight Groove (Extended Mix)",
             artist="Velvet Horizon",
             album="Warehouse Sessions Vol. 4",
@@ -68,7 +68,7 @@ def create_demo_library() -> Library:
         ),
         Track(
             track_id="102",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\House\Solaris_Crew_Sunlit_Terrace.flac",
+            file_path="/Users/DJ/Music/DJCU2_Demo/House/Solaris_Crew_Sunlit_Terrace.flac",
             title="Sunlit Terrace",
             artist="Solaris Crew",
             album="Balearic Dubs",
@@ -102,7 +102,7 @@ def create_demo_library() -> Library:
         ),
         Track(
             track_id="103",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\House\Kora_Vance_Chicago_94.mp3",
+            file_path="/Users/DJ/Music/DJCU2_Demo/House/Kora_Vance_Chicago_94.mp3",
             title="Chicago '94",
             artist="Kora Vance",
             album="Jackin' Cuts EP",
@@ -133,7 +133,7 @@ def create_demo_library() -> Library:
         # --- Techno (3 tracks) ---
         Track(
             track_id="201",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\Techno\Nox_Protocol_Subterranean.wav",
+            file_path="/Users/DJ/Music/DJCU2_Demo/Techno/Nox_Protocol_Subterranean.wav",
             title="Subterranean Signal",
             artist="Nox Protocol",
             album="Tresor Vaults",
@@ -164,7 +164,7 @@ def create_demo_library() -> Library:
         ),
         Track(
             track_id="202",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\Techno\Vespera_Iron_Cathedral.mp3",
+            file_path="/Users/DJ/Music/DJCU2_Demo/Techno/Vespera_Iron_Cathedral.mp3",
             title="Iron Cathedral",
             artist="Vespera",
             album="Berlin 4AM",
@@ -198,7 +198,7 @@ def create_demo_library() -> Library:
         ),
         Track(
             track_id="203",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\Techno\Klangwerk_09_Pulse_Matrix.flac",
+            file_path="/Users/DJ/Music/DJCU2_Demo/Techno/Klangwerk_09_Pulse_Matrix.flac",
             title="Pulse Matrix",
             artist="Klangwerk 09",
             album="Modular Series",
@@ -229,7 +229,7 @@ def create_demo_library() -> Library:
         # --- Drum & Bass (3 tracks) ---
         Track(
             track_id="301",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\DnB\Hyperion_Vector_Breakline.mp3",
+            file_path="/Users/DJ/Music/DJCU2_Demo/DnB/Hyperion_Vector_Breakline.mp3",
             title="Vector Breakline",
             artist="Hyperion",
             album="Neuro Telemetry",
@@ -260,7 +260,7 @@ def create_demo_library() -> Library:
         ),
         Track(
             track_id="302",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\DnB\Aether_Rain_Liquid_Horizon.flac",
+            file_path="/Users/DJ/Music/DJCU2_Demo/DnB/Aether_Rain_Liquid_Horizon.flac",
             title="Liquid Horizon",
             artist="Aether Rain",
             album="Soulful Rollers",
@@ -290,7 +290,7 @@ def create_demo_library() -> Library:
         ),
         Track(
             track_id="303",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\DnB\SubZero_Unit_Jungle_Relay.mp3",
+            file_path="/Users/DJ/Music/DJCU2_Demo/DnB/SubZero_Unit_Jungle_Relay.mp3",
             title="Jungle Relay (VIP)",
             artist="SubZero Unit",
             album="Amen Chronicles",
@@ -324,7 +324,7 @@ def create_demo_library() -> Library:
         # --- Open Format (3 tracks, including tempo transitions & live-drummer dynamic grids) ---
         Track(
             track_id="401",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\OpenFormat\DJ_Apex_98_to_126_Transition.mp3",
+            file_path="/Users/DJ/Music/DJCU2_Demo/OpenFormat/DJ_Apex_98_to_126_Transition.mp3",
             title="Golden Era to Club (98-126 Transition)",
             artist="DJ Apex",
             album="Open Format Weapons",
@@ -359,7 +359,7 @@ def create_demo_library() -> Library:
         ),
         Track(
             track_id="402",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\OpenFormat\Neon_Brass_Funk_Revival.m4a",
+            file_path="/Users/DJ/Music/DJCU2_Demo/OpenFormat/Neon_Brass_Funk_Revival.m4a",
             title="Funk Revival (Live Band Edit)",
             artist="Neon Brass",
             album="70s Re-Grooved",
@@ -393,7 +393,7 @@ def create_demo_library() -> Library:
         ),
         Track(
             track_id="403",
-            file_path=r"C:\Users\DJ\Music\DemoCollection\OpenFormat\Mira_Sol_Fuego_Suave.mp3",
+            file_path="/Users/DJ/Music/DJCU2_Demo/OpenFormat/Mira_Sol_Fuego_Suave.mp3",
             title="Fuego Suave",
             artist="Mira Sol",
             album="Latin Club Anthems",

@@ -1,15 +1,22 @@
-"""Main studio window and GUI entry points for DJCU2-Win."""
+"""Main studio window and GUI entry points for DJCU2-Mac."""
 
 from __future__ import annotations
 
 from datetime import datetime
-import ctypes
 from pathlib import Path
 import sys
 from typing import Any, Callable, Optional
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QDragEnterEvent, QDropEvent, QIcon
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QDesktopServices,
+    QDragEnterEvent,
+    QDropEvent,
+    QIcon,
+    QKeySequence,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -71,7 +78,7 @@ from djcu2.core.model import (
 from djcu2.gui.discovery_panel import MusicDiscoveryPanel
 from djcu2.gui.mashup_panel import MashupTransitionPanel
 from djcu2.gui.set_designer_panel import SetDesignerPanel
-from djcu2.gui.theme import COLORS, apply_dark_title_bar, apply_theme, get_stylesheet
+from djcu2.gui.theme import COLORS, apply_macos_appearance, apply_theme, get_stylesheet
 from djcu2.gui.update_dialog import UpdateBannerWidget, UpdateDialog
 from djcu2.gui.usb_panel import DualUSBPanel
 from djcu2.gui.widgets import (
@@ -115,19 +122,31 @@ def _safe_get_adapter(fmt: FormatId) -> BaseAdapter:
 
 
 def _resolve_app_icon_path() -> Optional[Path]:
-    """Return path to djcu2.ico in frozen PyInstaller bundle or source tree."""
+    """Return path to djcu2.png or djcu2.icns in frozen macOS .app bundle or source tree."""
+    names = ("djcu2.icns", "djcu2.png") if sys.platform == "darwin" else ("djcu2.png", "djcu2.icns")
+    candidates: list[Path] = []
     if getattr(sys, "frozen", False):
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass:
-            bundled = Path(meipass) / "djcu2" / "assets" / "djcu2.ico"
-            if bundled.is_file():
-                return bundled
-    local = Path(__file__).resolve().parent.parent / "assets" / "djcu2.ico"
-    return local if local.is_file() else None
+            for name in names:
+                candidates.append(Path(meipass) / "djcu2" / "assets" / name)
+                candidates.append(Path(meipass) / name)
+        # macOS .app bundle layout: <App>.app/Contents/MacOS/<exe> -> ../Resources/
+        resources_dir = Path(sys.executable).resolve().parent.parent / "Resources"
+        for name in names:
+            candidates.append(resources_dir / "djcu2" / "assets" / name)
+            candidates.append(resources_dir / name)
+    local_assets = Path(__file__).resolve().parent.parent / "assets"
+    for name in names:
+        candidates.append(local_assets / name)
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
 
 
 class MainWindow(QMainWindow):
-    """Dark-studio PySide6 main window for DJCU2-Win."""
+    """Dark-studio PySide6 main window for DJCU2-Mac (Apple Silicon)."""
 
     scan_finished = Signal(object)
     conversion_finished = Signal(object)
@@ -170,7 +189,7 @@ class MainWindow(QMainWindow):
         self.target_cards: dict[FormatId, TargetCardWidget] = {}
         self._detected_sources: dict[FormatId, list[str]] = {}
 
-        self.setWindowTitle("DJCU2-Win — DJ Conversion Utility 2")
+        self.setWindowTitle("DJCU2-Mac — DJ Conversion Utility 2 (Apple Silicon)")
         icon_path = _resolve_app_icon_path()
         if icon_path is not None:
             self.setWindowIcon(QIcon(str(icon_path)))
@@ -179,10 +198,11 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self._build_ui(auto_detect=auto_detect)
+        self._build_menu_bar()
         app_inst = QApplication.instance()
         if isinstance(app_inst, QApplication) and app_inst.styleSheet() == get_stylesheet():
             self.setStyleSheet(get_stylesheet())
-            apply_dark_title_bar(self)
+            apply_macos_appearance(self)
         else:
             apply_theme(widget=self)
 
@@ -201,7 +221,7 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event: object) -> None:
         super().showEvent(event)  # type: ignore[arg-type]
-        apply_dark_title_bar(self)
+        apply_macos_appearance(self)
 
     def closeEvent(self, event: object) -> None:
         if self._auto_update_timer is not None:
@@ -264,9 +284,14 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _infer_format_from_path(path: str) -> Optional[FormatId]:
-        lower = path.lower()
-        p = Path(path)
+        cleaned = path.rstrip("/\\")
+        lower = cleaned.lower()
+        p = Path(cleaned or path)
+        if lower.endswith(".djaymedialibrary") or p.name.lower() == "medialibrary.db":
+            return FormatId.DJAY_PRO
         if p.is_dir():
+            if (p / "MediaLibrary.db").exists():
+                return FormatId.DJAY_PRO
             if (
                 (p / "PIONEER" / "rekordbox" / "export.pdb").exists()
                 or (p / "PIONEER" / "rekordbox").exists()
@@ -277,7 +302,13 @@ class MainWindow(QMainWindow):
                 return FormatId.REKORDBOX_USB
             if (p / "_Serato_").exists() or p.name.lower() == "_serato_":
                 return FormatId.SERATO
-            if (p / "Database2").exists() or (p / "m.db").exists():
+            if (
+                (p / "Engine Library" / "Database2").exists()
+                or (p / "Engine Library" / "m.db").exists()
+                or (p / "Database2").exists()
+                or (p / "m.db").exists()
+                or p.name.lower() == "engine library"
+            ):
                 return FormatId.ENGINE_DJ
             return None
         if p.name.lower() == "export.pdb" or lower.endswith(".pdb"):
@@ -307,6 +338,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _build_ui(self, auto_detect: bool = True) -> None:
         central = QWidget()
+        central.setObjectName("CentralRoot")
+        central.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setCentralWidget(central)
         outer_layout = QVBoxLayout(central)
         outer_layout.setContentsMargins(8, 8, 8, 8)
@@ -324,6 +357,12 @@ class MainWindow(QMainWindow):
         self.mode_tabs.setDocumentMode(False)
         self.mode_tabs.setStyleSheet(
             f"""
+            QTabWidget {{
+                background-color: {COLORS["bg_root"]};
+            }}
+            QTabBar {{
+                background-color: {COLORS["bg_root"]};
+            }}
             QTabWidget::pane {{
                 border: none;
                 background-color: {COLORS["bg_root"]};
@@ -423,7 +462,7 @@ class MainWindow(QMainWindow):
         self.check_updates_btn.setProperty("variant", "secondary")
         self.check_updates_btn.setStyleSheet("padding: 3px 10px;")
         self.check_updates_btn.setToolTip(
-            "Check for DJCU2-Win updates and configure automatic update checking"
+            "Check for DJCU2-Mac updates and configure automatic update checking"
         )
         self.check_updates_btn.clicked.connect(
             lambda: self.open_update_dialog(auto_trigger_check=True)
@@ -433,6 +472,73 @@ class MainWindow(QMainWindow):
 
         outer_layout.addWidget(self.mode_tabs, 1)
 
+    def _build_menu_bar(self) -> None:
+        """Build native macOS / cross-platform top menu bar with standard shortcuts."""
+        menu_bar = self.menuBar()
+
+        # File menu
+        self.file_menu = menu_bar.addMenu("File")
+
+        self.act_open_source = QAction("Open Source Library...", self)
+        self.act_open_source.setShortcut(QKeySequence.StandardKey.Open)
+        self.act_open_source.triggered.connect(self._on_browse_source)
+        self.file_menu.addAction(self.act_open_source)
+
+        self.act_load_demo = QAction("Load Demo Library", self)
+        self.act_load_demo.setShortcut(QKeySequence("Ctrl+D"))
+        self.act_load_demo.triggered.connect(self.load_demo_library)
+        self.file_menu.addAction(self.act_load_demo)
+
+        self.act_redetect = QAction("Re-Detect DJ Libraries", self)
+        self.act_redetect.setShortcut(QKeySequence("Ctrl+R"))
+        self.act_redetect.triggered.connect(self.refresh_detected_sources)
+        self.file_menu.addAction(self.act_redetect)
+
+        self.file_menu.addSeparator()
+
+        self.act_quit = QAction("Quit", self)
+        self.act_quit.setShortcut(QKeySequence.StandardKey.Quit)
+        self.act_quit.setMenuRole(QAction.MenuRole.QuitRole)
+        self.act_quit.triggered.connect(self.close)
+        self.file_menu.addAction(self.act_quit)
+
+        # View menu
+        self.view_menu = menu_bar.addMenu("View")
+        self.view_tab_actions: list[QAction] = []
+        tab_labels = [
+            "Library Converter",
+            "Dual USB",
+            "Set Designer",
+            "Music Discovery",
+            "Mashup && Transitions",
+        ]
+        for idx, label in enumerate(tab_labels):
+            act = QAction(label, self)
+            act.setShortcut(QKeySequence(f"Ctrl+{idx + 1}"))
+            act.triggered.connect(lambda _checked=False, i=idx: self.mode_tabs.setCurrentIndex(i))
+            self.view_menu.addAction(act)
+            self.view_tab_actions.append(act)
+
+        # Tools menu
+        self.tools_menu = menu_bar.addMenu("Tools")
+
+        self.act_path_remap = QAction("Path Remap Rules...", self)
+        self.act_path_remap.triggered.connect(self._open_path_remap_dialog)
+        self.tools_menu.addAction(self.act_path_remap)
+
+        self.act_backup_manager = QAction("Backup Manager...", self)
+        self.act_backup_manager.triggered.connect(self._open_backup_manager)
+        self.tools_menu.addAction(self.act_backup_manager)
+
+        self.tools_menu.addSeparator()
+
+        self.act_check_updates = QAction("Check for Updates...", self)
+        self.act_check_updates.setShortcut(QKeySequence("Ctrl+Shift+U"))
+        self.act_check_updates.triggered.connect(
+            lambda: self.open_update_dialog(auto_trigger_check=True)
+        )
+        self.tools_menu.addAction(self.act_check_updates)
+
     def _build_top_source_bar(self) -> QFrame:
         bar = QFrame()
         bar.setObjectName("TopSourceBar")
@@ -440,15 +546,15 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(6)
 
-        # Row 1: App title + detected Windows ecosystems chips + Load Demo Library
+        # Row 1: App title + detected macOS ecosystems chips + Load Demo Library
         top_row = QHBoxLayout()
         top_row.setSpacing(8)
 
-        title = QLabel("DJCU2-Win")
+        title = QLabel("DJCU2-Mac")
         title.setObjectName("TitleLabel")
         top_row.addWidget(title)
 
-        sub = QLabel("Windows DJ Library Converter")
+        sub = QLabel("macOS Apple Silicon DJ Library Converter")
         sub.setObjectName("MutedLabel")
         top_row.addWidget(sub)
 
@@ -459,7 +565,7 @@ class MainWindow(QMainWindow):
         top_row.addStretch()
 
         self.detect_btn = QPushButton("Re-Detect")
-        self.detect_btn.setToolTip("Scan default Windows DJ library locations (read-only)")
+        self.detect_btn.setToolTip("Scan default macOS DJ library locations (read-only)")
         self.detect_btn.clicked.connect(self.refresh_detected_sources)
         top_row.addWidget(self.detect_btn)
 
@@ -1663,7 +1769,7 @@ class MainWindow(QMainWindow):
             pass
 
     def check_for_updates(self, manual: bool = False) -> Optional[UpdateCheckWorker]:
-        """Run an asynchronous check for a newer DJCU2-Win release."""
+        """Run an asynchronous check for a newer DJCU2-Mac release."""
         if self._update_worker is not None and self._update_worker.isRunning():
             if manual and not self._update_worker.is_manual:
                 self._retire_update_worker(self._update_worker)
@@ -1675,7 +1781,7 @@ class MainWindow(QMainWindow):
         if manual and self._update_dialog is not None:
             self._update_dialog.set_checking()
         if manual:
-            self.log_status("Checking for DJCU2-Win updates...")
+            self.log_status("Checking for DJCU2-Mac updates...")
 
         worker = UpdateCheckWorker(
             current_version=__version__,
@@ -1723,7 +1829,7 @@ class MainWindow(QMainWindow):
             else:
                 self.update_banner.setVisible(False)
             self.log_status(
-                f"Update available: DJCU2-Win v{result.latest_version} "
+                f"Update available: DJCU2-Mac v{result.latest_version} "
                 f"(current v{result.current_version})"
             )
         elif result.status == UpdateStatus.UP_TO_DATE:
@@ -1733,7 +1839,7 @@ class MainWindow(QMainWindow):
             self.check_updates_btn.style().polish(self.check_updates_btn)
             self.update_banner.setVisible(False)
             if manual:
-                self.log_status(f"DJCU2-Win is up to date (v{result.current_version}).")
+                self.log_status(f"DJCU2-Mac is up to date (v{result.current_version}).")
         else:
             self.update_banner.setVisible(False)
             self.log_status(f"Update check failed: {result.error_message}")
@@ -1801,7 +1907,7 @@ class MainWindow(QMainWindow):
         self.update_banner.setVisible(False)
         if self._update_dialog is not None and self._update_dialog.isVisible() and self._last_update_result is not None:
             self._update_dialog.set_result(self._last_update_result, self._update_settings)
-        self.log_status(f"Skipped update reminder for DJCU2-Win v{version}.")
+        self.log_status(f"Skipped update reminder for DJCU2-Mac v{version}.")
 
     def _open_release_url(self, url: str) -> None:
         if is_safe_http_url(url):
@@ -1813,12 +1919,7 @@ def launch_gui(
     source_format: Optional[str] = None,
     load_demo: bool = False,
 ) -> int:
-    """Launch the DJCU2-Win PySide6 application."""
-    if sys.platform == "win32":
-        try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DJCU2Win.App.2.0")
-        except Exception:
-            pass
+    """Launch the DJCU2-Mac PySide6 application."""
     app = QApplication.instance()
     owns_app = app is None
     if app is None:

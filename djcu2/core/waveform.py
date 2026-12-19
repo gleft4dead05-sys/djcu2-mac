@@ -21,7 +21,11 @@ from djcu2.core.model import Track
 DEFAULT_WAVEFORM_COLUMNS = 400
 _WAVEFORM_SAMPLE_RATE = 11025
 _MAX_CACHE_ENTRIES = 256
-_SUBPROCESS_FLAGS = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def _subprocess_kwargs() -> dict[str, int]:
+    """Return Windows-only subprocess kwargs (omitting creationflags on macOS/POSIX)."""
+    return {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 
 _WAVEFORM_CACHE: OrderedDict[tuple[str, int, int, int], "WaveformData"] = OrderedDict()
 _CACHE_LOCK = threading.Lock()
@@ -326,7 +330,7 @@ def _decode_pcm_mono_s16(
             cmd,
             capture_output=True,
             timeout=timeout,
-            creationflags=_SUBPROCESS_FLAGS,
+            **_subprocess_kwargs(),
         )
     except Exception:
         return None

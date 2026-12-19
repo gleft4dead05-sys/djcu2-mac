@@ -1,4 +1,4 @@
-"""Mixed In Key-style Mashup & Transition Finder engine for DJCU2-Win."""
+"""Mixed In Key-style Mashup & Transition Finder engine for DJCU2-Mac."""
 
 from __future__ import annotations
 

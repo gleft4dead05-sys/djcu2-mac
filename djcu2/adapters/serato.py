@@ -16,6 +16,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import GEOB, ID3, ID3NoHeaderError
 from mutagen.mp4 import AtomDataType, MP4, MP4FreeForm
 
+from djcu2.adapters import base as _adapter_base
 from djcu2.adapters.base import AdapterCapabilities, BaseAdapter
 from djcu2.core.loudness import read_replaygain_from_audio
 from djcu2.core.model import (
@@ -40,6 +41,61 @@ _CRATE_VERSION = "1.0/Serato ScratchLive Crate"
 _FALLBACK_FILENAME = "djcu2_markers.json"
 _PLAYLIST_ORDER_FILENAME = "djcu2_playlist_order.json"
 _INVALID_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_SERATO_BOOT_TOP_DIRS = frozenset(
+    {"users", "volumes", "applications", "library", "system", "private", "var", "tmp", "opt", "home"}
+)
+
+
+def _serato_volume_root(serato_dir: Optional[Path]) -> Optional[str]:
+    """Return '/Volumes/<Name>' if serato_dir resides under a macOS /Volumes/<Name> mount."""
+    if serato_dir is None:
+        return None
+    norm = str(serato_dir).replace("\\", "/")
+    if not norm.startswith("/Volumes/"):
+        return None
+    parts = [p for p in norm.split("/") if p]
+    if len(parts) >= 2 and parts[0] == "Volumes":
+        return f"/Volumes/{parts[1]}"
+    return None
+
+
+def encode_serato_path(file_path: str, serato_dir: Optional[Path] = None) -> str:
+    """Encode a canonical track path for Serato database V2 (pfil) and Subcrates (ptrk).
+
+    macOS boot-drive paths (`/Users/dj/Music/...`) are stored relative to `/` (`Users/dj/Music/...`).
+    External volume paths under `/Volumes/<Name>/_Serato_` are stored volume-relative.
+    Windows drive and UNC paths are preserved intact for cross-OS compatibility.
+    """
+    if not file_path:
+        return ""
+    raw = file_path.strip()
+    if raw.startswith("\\\\") or raw.startswith("//") or (len(raw) >= 2 and raw[1] == ":"):
+        return raw
+    norm = raw.replace("\\", "/")
+    if norm.startswith("/"):
+        vol_root = _serato_volume_root(serato_dir)
+        if vol_root and norm.lower().startswith(vol_root.lower() + "/"):
+            return norm[len(vol_root) + 1 :]
+        return norm.lstrip("/")
+    return norm
+
+
+def decode_serato_path(stored_path: str, serato_dir: Optional[Path] = None) -> str:
+    """Decode a Serato database V2 (pfil) or Subcrate (ptrk) path back to a canonical path."""
+    if not stored_path:
+        return ""
+    raw = stored_path.strip()
+    if raw.startswith("\\\\") or raw.startswith("//") or (len(raw) >= 2 and raw[1] == ":"):
+        return raw
+    norm = raw.replace("\\", "/")
+    if norm.startswith("/"):
+        return norm
+    vol_root = _serato_volume_root(serato_dir)
+    if vol_root:
+        first_seg = norm.split("/", 1)[0].lower()
+        if first_seg not in _SERATO_BOOT_TOP_DIRS:
+            return f"{vol_root}/{norm.lstrip('/')}"
+    return "/" + norm.lstrip("/")
 
 
 # ---------------------------------------------------------------------------
@@ -749,17 +805,22 @@ class SeratoAdapter(BaseAdapter):
     )
 
     def detect_default_paths(self) -> list[str]:
-        candidates = [
-            Path.home() / "Music" / "_Serato_",
-            Path(os.path.expandvars(r"%USERPROFILE%\Music\_Serato_")),
-        ]
+        """Detect existing Serato _Serato_ directories on macOS and mounted /Volumes (read-only)."""
+        candidates: list[Path] = [Path.home() / "Music" / "_Serato_"]
+        for vol in _adapter_base.iter_macos_volumes():
+            candidates.append(vol / "_Serato_")
         found: list[str] = []
         seen: set[str] = set()
         for p in candidates:
-            norm = str(p).lower()
-            if norm not in seen and p.is_dir():
-                seen.add(norm)
-                found.append(str(p))
+            try:
+                if p.is_dir():
+                    resolved = str(p)
+                    norm = resolved.lower()
+                    if norm not in seen:
+                        seen.add(norm)
+                        found.append(resolved)
+            except OSError:
+                continue
         return found
 
     def default_export_path(self, base_dir: Optional[str] = None) -> str:
@@ -865,7 +926,8 @@ class SeratoAdapter(BaseAdapter):
                 elif name.startswith("b") and len(cval) >= 1:
                     fields[name] = bool(cval[0])
 
-            file_path = fields.get("pfil", "").strip()
+            raw_pfil = fields.get("pfil", "").strip()
+            file_path = decode_serato_path(raw_pfil, serato_dir)
             if not file_path:
                 continue
 
@@ -963,7 +1025,8 @@ class SeratoAdapter(BaseAdapter):
                         continue
                     for subtag, subval in _iter_tlv(cval):
                         if subtag == b"ptrk":
-                            ptrk_path = _decode_utf16be(subval).strip()
+                            raw_ptrk = _decode_utf16be(subval).strip()
+                            ptrk_path = decode_serato_path(raw_ptrk, serato_dir)
                             if not ptrk_path:
                                 continue
                             key = canonicalize_path(ptrk_path)
@@ -1098,14 +1161,20 @@ class SeratoAdapter(BaseAdapter):
                 if tid not in existing_leaf.track_ids:
                     existing_leaf.track_ids.append(tid)
 
-    def _serialize_database(self, tracks: list[Track], include_colors: bool) -> bytes:
+    def _serialize_database(
+        self,
+        tracks: list[Track],
+        include_colors: bool,
+        serato_dir: Optional[Path] = None,
+    ) -> bytes:
         chunks = [_pack_tlv(b"vrsn", _encode_utf16be(_DB_VERSION))]
         for trk in tracks:
             sub = bytearray()
             ext = Path(trk.file_path).suffix.lstrip(".").lower()
             if ext:
                 sub.extend(_pack_tlv(b"ttyp", _encode_utf16be(ext)))
-            sub.extend(_pack_tlv(b"pfil", _encode_utf16be(trk.file_path)))
+            stored_pfil = encode_serato_path(trk.file_path, serato_dir)
+            sub.extend(_pack_tlv(b"pfil", _encode_utf16be(stored_pfil)))
             if trk.title:
                 sub.extend(_pack_tlv(b"tsng", _encode_utf16be(trk.title)))
             if trk.artist:
@@ -1151,13 +1220,18 @@ class SeratoAdapter(BaseAdapter):
             chunks.append(_pack_tlv(b"otrk", bytes(sub)))
         return b"".join(chunks)
 
-    def _serialize_crate(self, file_paths: list[str]) -> bytes:
+    def _serialize_crate(
+        self,
+        file_paths: list[str],
+        serato_dir: Optional[Path] = None,
+    ) -> bytes:
         chunks = [
             _pack_tlv(b"vrsn", _encode_utf16be(_CRATE_VERSION)),
             _pack_tlv(b"osrt", _pack_tlv(b"tvcn", _encode_utf16be("song")) + _pack_tlv(b"brev", b"\x00")),
         ]
         for fp in file_paths:
-            chunks.append(_pack_tlv(b"otrk", _pack_tlv(b"ptrk", _encode_utf16be(fp))))
+            stored_ptrk = encode_serato_path(fp, serato_dir)
+            chunks.append(_pack_tlv(b"otrk", _pack_tlv(b"ptrk", _encode_utf16be(stored_ptrk))))
         return b"".join(chunks)
 
     def _sanitize_crate_segment(self, name: str) -> str:
@@ -1432,7 +1506,9 @@ class SeratoAdapter(BaseAdapter):
 
         # Write files to _Serato_ directory
         serato_dir.mkdir(parents=True, exist_ok=True)
-        db_bytes = self._serialize_database(all_tracks, include_colors=options.include_colors)
+        db_bytes = self._serialize_database(
+            all_tracks, include_colors=options.include_colors, serato_dir=serato_dir
+        )
         (serato_dir / "database V2").write_bytes(db_bytes)
 
         subcrates_dir = serato_dir / "Subcrates"
@@ -1459,7 +1535,9 @@ class SeratoAdapter(BaseAdapter):
                     )
                 else:
                     crate_name = "%%".join(parts) + ".crate"
-                    (subcrates_dir / crate_name).write_bytes(self._serialize_crate(node.track_ids))
+                    (subcrates_dir / crate_name).write_bytes(
+                        self._serialize_crate(node.track_ids, serato_dir=serato_dir)
+                    )
                     recorded.append(
                         {
                             "name": node.name,

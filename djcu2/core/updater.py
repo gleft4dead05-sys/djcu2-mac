@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 
 from djcu2 import __version__
 
-DEFAULT_GITHUB_REPO = "gleft4dead05-sys/djcu2-win"
+DEFAULT_GITHUB_REPO = "gleft4dead05-sys/djcu2-mac"
 DEFAULT_CHECK_INTERVAL_HOURS = 24.0
 DEFAULT_TIMEOUT_SECONDS = 8.0
 GITHUB_API_BASE = "https://api.github.com"
@@ -124,11 +124,8 @@ def is_safe_http_url(url: str) -> bool:
 
 
 def default_update_settings_path() -> Path:
-    """Return the default Windows settings path under %LOCALAPPDATA%\\DJCU2-Win."""
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        return Path(local_app_data) / "DJCU2-Win" / "update_settings.json"
-    return Path.home() / "AppData" / "Local" / "DJCU2-Win" / "update_settings.json"
+    """Return the default macOS settings path under ~/Library/Application Support/DJCU2-Mac."""
+    return Path.home() / "Library" / "Application Support" / "DJCU2-Mac" / "update_settings.json"
 
 
 @dataclass
@@ -308,8 +305,37 @@ def _is_auxiliary_asset(name: str) -> bool:
     return lower.endswith((".sha256", ".sha256sum", ".sig", ".asc", ".minisig"))
 
 
+def select_preferred_macos_asset(assets: list[UpdateAsset]) -> Optional[UpdateAsset]:
+    """Select the best macOS Apple Silicon release asset from ``assets``."""
+    candidates = [a for a in assets if not _is_auxiliary_asset(a.name)]
+    if not candidates:
+        return None
+
+    def _rank(asset: UpdateAsset) -> tuple[int, str]:
+        lower = asset.name.lower()
+        if "macos" in lower and "arm64" in lower and lower.endswith(".dmg"):
+            return (0, lower)
+        if "arm64" in lower and lower.endswith(".dmg"):
+            return (1, lower)
+        if "macos" in lower and "arm64" in lower and lower.endswith(".zip"):
+            return (2, lower)
+        if "arm64" in lower and lower.endswith(".zip"):
+            return (3, lower)
+        if lower.endswith(".dmg"):
+            return (4, lower)
+        if lower.endswith(".pkg"):
+            return (5, lower)
+        if "macos" in lower and lower.endswith(".zip"):
+            return (6, lower)
+        if lower.endswith(".zip"):
+            return (7, lower)
+        return (8, lower)
+
+    return min(candidates, key=_rank)
+
+
 def select_preferred_windows_asset(assets: list[UpdateAsset]) -> Optional[UpdateAsset]:
-    """Select the best Windows release asset from ``assets``."""
+    """Legacy Windows asset selector kept for backwards compatibility."""
     candidates = [a for a in assets if not _is_auxiliary_asset(a.name)]
     if not candidates:
         return None
@@ -337,7 +363,7 @@ def _resolve_github_token() -> Optional[str]:
 
 def _build_request_headers(url: str) -> dict[str, str]:
     headers = {
-        "User-Agent": f"DJCU2-Win/{__version__} (+https://github.com/{DEFAULT_GITHUB_REPO})",
+        "User-Agent": f"DJCU2-Mac/{__version__} (+https://github.com/{DEFAULT_GITHUB_REPO})",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     }
@@ -362,7 +388,7 @@ def _default_http_get_text(url: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -
     if not is_safe_http_url(url):
         raise ValueError(f"Unsupported or unsafe URL scheme: {url!r}")
     headers = {
-        "User-Agent": f"DJCU2-Win/{__version__} (+{GITHUB_WEB_BASE}/{DEFAULT_GITHUB_REPO})",
+        "User-Agent": f"DJCU2-Mac/{__version__} (+{GITHUB_WEB_BASE}/{DEFAULT_GITHUB_REPO})",
         "Accept": "application/atom+xml, text/html, */*",
     }
     req = urllib.request.Request(url, headers=headers)
@@ -462,7 +488,7 @@ def _build_check_result(
 ) -> UpdateCheckResult:
     latest_norm = normalize_version(latest_version_raw)
     safe_release_url = release_url if is_safe_http_url(release_url) else ""
-    preferred = select_preferred_windows_asset(assets)
+    preferred = select_preferred_macos_asset(assets)
     newer = is_newer_version(latest_norm, current_version)
     if newer:
         status = UpdateStatus.UPDATE_AVAILABLE
@@ -525,7 +551,7 @@ def _check_custom_manifest(
     assets = _parse_github_assets(data.get("assets"))
     flat_url = str(data.get("download_url") or "").strip()
     if flat_url and is_safe_http_url(flat_url):
-        flat_name = str(data.get("asset_name") or Path(urllib.parse.urlparse(flat_url).path).name or f"DJCU2-Win-v{normalize_version(latest_raw)}-win-x64.zip")
+        flat_name = str(data.get("asset_name") or Path(urllib.parse.urlparse(flat_url).path).name or f"DJCU2-Mac-v{normalize_version(latest_raw)}-macos-arm64.dmg")
         try:
             flat_size = max(0, int(data.get("size_bytes", 0) or 0))
         except (TypeError, ValueError):
@@ -729,7 +755,7 @@ def check_for_updates(
     http_get_json: Optional[Callable[[str, float], Any]] = None,
     http_get_text: Optional[Callable[[str, float], str]] = None,
 ) -> UpdateCheckResult:
-    """Check GitHub Releases (or a custom JSON manifest) for a newer DJCU2-Win version."""
+    """Check GitHub Releases (or a custom JSON manifest) for a newer DJCU2-Mac version."""
     fetcher = http_get_json or _default_http_get_json
     text_fetcher = http_get_text or _default_http_get_text
     eff_manifest = (manifest_url or os.environ.get("DJCU2_UPDATE_URL") or "").strip() or None
@@ -855,7 +881,7 @@ def _default_url_opener(url: str, timeout: float = 30.0) -> Any:
     if not is_safe_http_url(url):
         raise ValueError(f"Unsupported or unsafe URL scheme: {url!r}")
     headers = {
-        "User-Agent": f"DJCU2-Win/{__version__} (+https://github.com/{DEFAULT_GITHUB_REPO})",
+        "User-Agent": f"DJCU2-Mac/{__version__} (+https://github.com/{DEFAULT_GITHUB_REPO})",
         "Accept": "application/octet-stream",
     }
     parsed = urllib.parse.urlparse(url)
@@ -893,7 +919,7 @@ def download_update_asset(
     if not is_safe_http_url(asset.download_url):
         raise ValueError(f"Unsafe or invalid download URL: {asset.download_url!r}")
 
-    safe_name = Path(asset.name or "DJCU2-Win-update.zip").name.strip() or "DJCU2-Win-update.zip"
+    safe_name = Path(asset.name or "DJCU2-Mac-update.dmg").name.strip() or "DJCU2-Mac-update.dmg"
     target_dir = Path(dest_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     dest_path = target_dir / safe_name

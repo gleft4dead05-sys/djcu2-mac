@@ -495,6 +495,7 @@ class DJCUArchiveAdapter(BaseAdapter):
         manifest = {
             "schema_version": 1,
             "format": "djcu_archive",
+            "created_by": "DJCU2-Mac",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "source_format": prepared.source_format.value,
             "source_path": prepared.source_path,

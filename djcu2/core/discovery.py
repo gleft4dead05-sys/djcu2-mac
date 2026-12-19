@@ -18,6 +18,7 @@ import urllib.request
 
 from mutagen import File as MutagenFile
 
+from djcu2 import __version__
 from djcu2.core.loudness import AUDIO_EXTENSIONS
 from djcu2.core.model import BeatGrid, BeatMarker, Library, Track, canonicalize_path
 from djcu2.core.set_designer import estimate_track_energy, parse_camelot, score_transition
@@ -164,6 +165,11 @@ class DiscoveredTrack:
             beatgrid=BeatGrid(markers=markers),
             extra=dict(self.extra),
         )
+
+
+def default_wishlist_path() -> Path:
+    """Return the default macOS wishlist path under ~/Library/Application Support/DJCU2-Mac/wishlist.json."""
+    return Path.home() / "Library" / "Application Support" / "DJCU2-Mac" / "wishlist.json"
 
 
 @dataclass
@@ -607,7 +613,7 @@ def _default_http_get_json(url: str, timeout: float = 8.0) -> dict[str, Any]:
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "DJCU2-Win/2.0 (+https://github.com/gleft4dead05-sys/djcu2-win)",
+            "User-Agent": f"DJCU2-Mac/{__version__} (+https://github.com/gleft4dead05-sys/djcu2-mac)",
             "Accept": "application/json",
         },
     )

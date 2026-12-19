@@ -1,4 +1,4 @@
-"""End-to-end integration tests for DJCU2-Win across all 9 formats, Dual USB, MIK, safety, CLI, and GUI."""
+"""End-to-end integration tests for DJCU2-Mac across all 9 formats, Dual USB, MIK, safety, CLI, and GUI."""
 
 from __future__ import annotations
 
@@ -555,7 +555,7 @@ def test_cross_platform_path_remap_and_cue_offset(tmp_path: Path) -> None:
         rb = get_adapter(fmt).read(str(path))
         assert len(rb.tracks) == 1
         rt = next(iter(rb.tracks.values()))
-        assert rt.file_path == r"D:\DJMusic\Techno\Berlin_Night.mp3"
+        assert rt.file_path.replace("\\", "/") == "D:/DJMusic/Techno/Berlin_Night.mp3"
         hot = next(c for c in rt.cues if c.cue_type == CueType.HOT_CUE)
         mem = next(c for c in rt.cues if c.cue_type == CueType.MEMORY_CUE)
         loop = next(c for c in rt.cues if c.is_loop)

@@ -1,4 +1,4 @@
-"""Command-line interface for DJCU2-Win."""
+"""Command-line interface for DJCU2-Mac."""
 
 from __future__ import annotations
 
@@ -698,7 +698,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
             if not args.json:
                 print(f"No newer update to download (current v{result.current_version}).")
         elif result.preferred_asset is None:
-            print("Update found, but no Windows downloadable asset was attached.", file=sys.stderr)
+            print("Update found, but no macOS downloadable asset was attached.", file=sys.stderr)
             return 1
         else:
             dest, verified = download_update_asset(
@@ -717,7 +717,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
 
     if result.status == UpdateStatus.UPDATE_AVAILABLE:
         print(
-            f"Update available: DJCU2-Win v{result.latest_version} "
+            f"Update available: DJCU2-Mac v{result.latest_version} "
             f"(installed: v{result.current_version})"
         )
         if result.release_url:
@@ -729,7 +729,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
             print(f"Downloaded:   {downloaded_path}{v_str}")
         return 0
     if result.status == UpdateStatus.UP_TO_DATE:
-        print(f"DJCU2-Win is up to date (v{result.current_version}).")
+        print(f"DJCU2-Mac is up to date (v{result.current_version}).")
         return 0
     print(f"Update check failed: {result.error_message}", file=sys.stderr)
     return 1
@@ -797,12 +797,12 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the top-level CLI argument parser."""
     parser = argparse.ArgumentParser(
         prog="djcu2",
-        description="DJCU2-Win: Multi-format DJ library converter for Windows",
+        description="DJCU2-Mac: Multi-format DJ library converter for macOS Apple Silicon",
     )
-    parser.add_argument("--version", action="version", version=f"DJCU2-Win {__version__}")
+    parser.add_argument("--version", action="version", version=f"DJCU2-Mac {__version__}")
     sub = parser.add_subparsers(dest="command")
 
-    p_detect = sub.add_parser("detect", help="Auto-detect installed DJ libraries on Windows")
+    p_detect = sub.add_parser("detect", help="Auto-detect installed DJ libraries on macOS")
     p_detect.add_argument("--json", action="store_true")
     p_detect.set_defaults(func=_cmd_detect)
 
@@ -814,7 +814,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_convert = sub.add_parser("convert", help="Convert a DJ library into one or more target formats")
     p_convert.add_argument("--from", dest="source_format", default=None, help="Source format ID")
-    p_convert.add_argument("--source", default=None, help="Source file or directory path")
+    p_convert.add_argument("--source", default=None, help="Source file or directory path (e.g. /Users/dj/Music/rekordbox.xml)")
     p_convert.add_argument("--demo", action="store_true", help="Use built-in 12-track demo library as source")
     _add_conversion_flags(p_convert)
     p_convert.set_defaults(func=_cmd_convert)
@@ -856,7 +856,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_usb_inspect.set_defaults(func=_cmd_usb_inspect)
 
     p_usb_sync = usb_sub.add_parser("sync", help="Build or update a single-copy Dual Rekordbox + Engine DJ USB")
-    p_usb_sync.add_argument("usb_root_pos", nargs="?", default=None, help="Target USB root directory (e.g. E:\\)")
+    p_usb_sync.add_argument("usb_root_pos", nargs="?", default=None, help="Target USB root directory (e.g. /Volumes/DJ_USB)")
     p_usb_sync.add_argument("--usb", dest="usb_opt", default=None, help="Target USB root directory (alternative to positional)")
     p_usb_sync.add_argument(
         "--mode",
@@ -954,7 +954,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_update = sub.add_parser(
         "update",
-        help="Check for DJCU2-Win updates or configure automatic update checks",
+        help="Check for DJCU2-Mac updates or configure automatic update checks",
     )
     p_update.add_argument(
         "--prerelease",
@@ -968,7 +968,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const=".",
         default=None,
-        help="Download preferred Windows release asset to directory (default: current directory)",
+        help="Download preferred macOS release asset to directory (default: current directory)",
     )
     p_update.add_argument(
         "--no-verify",

@@ -1,4 +1,4 @@
-"""PySide6 GUI tests for the DJ Set Designer tab in DJCU2-Win."""
+"""PySide6 GUI tests for the DJ Set Designer tab in DJCU2-Mac."""
 
 from __future__ import annotations
 

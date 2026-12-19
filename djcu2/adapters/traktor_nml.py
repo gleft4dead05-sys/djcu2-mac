@@ -39,6 +39,10 @@ NML_PROGRAM = "Traktor"
 
 _RATING_STEPS = (0, 51, 102, 153, 204, 255)
 _DRIVE_RE = re.compile(r"^[A-Za-z]:$")
+_MACOS_BOOT_VOLUMES = frozenset({"", "macintosh hd", "macintosh ssd", "macos"})
+_MACOS_ROOT_SEGMENTS = frozenset(
+    {"users", "volumes", "applications", "library", "system", "private", "var", "tmp", "opt", "home"}
+)
 
 # Traktor Pro 1..8 track color indices
 _TRAKTOR_COLORS: dict[int, RGBColor] = {
@@ -104,7 +108,7 @@ def _color_to_nml(color: RGBColor) -> int:
 
 
 def traktor_location_to_path(volume: str, dir_attr: str, file_name: str) -> str:
-    """Convert Traktor NML LOCATION (VOLUME, DIR, FILE) into a local/UNC/POSIX path."""
+    """Convert Traktor NML LOCATION (VOLUME, DIR, FILE) into a macOS POSIX, Windows, or UNC path."""
     vol = (volume or "").strip()
     d = (dir_attr or "").strip()
     fname = (file_name or "").strip()
@@ -125,13 +129,18 @@ def traktor_location_to_path(volume: str, dir_attr: str, file_name: str) -> str:
         tail = segments + ([fname] if fname else [])
         return unc_base + ("\\" + "\\".join(tail) if tail else "")
 
-    # POSIX / macOS volume or empty volume
     tail = segments + ([fname] if fname else [])
+    if vol and vol.lower() not in _MACOS_BOOT_VOLUMES:
+        # Boot volume with custom macOS name (e.g. "MacBook SSD") still has DIR starting with /:Users/:...
+        if segments and segments[0].lower() in _MACOS_ROOT_SEGMENTS:
+            return "/" + "/".join(tail)
+        return "/Volumes/" + vol + ("/" + "/".join(tail) if tail else "")
+
     return "/" + "/".join(tail) if tail else fname
 
 
 def path_to_traktor_location(path: str) -> tuple[str, str, str]:
-    """Convert a Windows, UNC, or POSIX path to Traktor NML (VOLUME, DIR, FILE)."""
+    """Convert a macOS POSIX, Windows, or UNC path to Traktor NML (VOLUME, DIR, FILE)."""
     if not path:
         return ("", "/:", "")
 
@@ -163,14 +172,32 @@ def path_to_traktor_location(path: str) -> tuple[str, str, str]:
         dir_attr = ("/:" + "/:".join(dir_segs) + "/:") if dir_segs else "/:"
         return (volume, dir_attr, file_name)
 
-    # POSIX path
+    # macOS / POSIX path
     norm = raw.replace("\\", "/")
-    dir_part, file_name = os.path.split(norm) if "/" not in norm else norm.rsplit("/", 1)
-    if "/" not in norm:
-        dir_part, file_name = "", norm
-    dir_segs = [seg for seg in dir_part.split("/") if seg]
-    dir_attr = ("/:" + "/:".join(dir_segs) + "/:") if dir_segs else "/:"
-    return ("", dir_attr, file_name)
+    if norm.startswith("/"):
+        parts = [seg for seg in norm.split("/") if seg]
+        if len(parts) >= 2 and parts[0] == "Volumes":
+            volume = parts[1]
+            rest_parts = parts[2:]
+            if rest_parts:
+                file_name = rest_parts[-1]
+                dir_segs = rest_parts[:-1]
+            else:
+                file_name = ""
+                dir_segs = []
+            dir_attr = ("/:" + "/:".join(dir_segs) + "/:") if dir_segs else "/:"
+            return (volume, dir_attr, file_name)
+        dir_part, file_name = norm.rsplit("/", 1)
+        dir_segs = [seg for seg in dir_part.split("/") if seg]
+        dir_attr = ("/:" + "/:".join(dir_segs) + "/:") if dir_segs else "/:"
+        return ("Macintosh HD", dir_attr, file_name)
+
+    if "/" in norm:
+        dir_part, file_name = norm.rsplit("/", 1)
+        dir_segs = [seg for seg in dir_part.split("/") if seg]
+        dir_attr = ("/:" + "/:".join(dir_segs) + "/:") if dir_segs else "/:"
+        return ("", dir_attr, file_name)
+    return ("", "/:", norm)
 
 
 def traktor_primary_key_for_path(path: str) -> str:
@@ -1061,29 +1088,17 @@ class TraktorNMLAdapter(BaseAdapter):
         )
 
     def detect_default_paths(self) -> list[str]:
-        """Auto-detect existing Traktor NML files under Documents/Native Instruments/Traktor* (read-only)."""
+        """Auto-detect existing Traktor NML files under ~/Documents/Native Instruments/Traktor* (read-only)."""
         candidates: list[Path] = []
-        doc_roots = [Path.home() / "Documents"]
-        userprofile = os.environ.get("USERPROFILE")
-        if userprofile:
-            up_docs = Path(userprofile) / "Documents"
-            if up_docs not in doc_roots:
-                doc_roots.append(up_docs)
-        onedrive = os.environ.get("OneDrive")
-        if onedrive:
-            od_docs = Path(onedrive) / "Documents"
-            if od_docs not in doc_roots:
-                doc_roots.append(od_docs)
-
-        for docs in doc_roots:
-            ni_dir = docs / "Native Instruments"
-            if ni_dir.is_dir():
-                for traktor_dir in sorted(ni_dir.glob("Traktor*"), reverse=True):
-                    if traktor_dir.is_dir():
-                        candidates.append(traktor_dir / "collection.nml")
-                        for nml_file in sorted(traktor_dir.glob("*.nml")):
-                            candidates.append(nml_file)
-            candidates.append(docs / "collection.nml")
+        docs = Path.home() / "Documents"
+        ni_dir = docs / "Native Instruments"
+        if ni_dir.is_dir():
+            for traktor_dir in sorted(ni_dir.glob("Traktor*"), reverse=True):
+                if traktor_dir.is_dir():
+                    candidates.append(traktor_dir / "collection.nml")
+                    for nml_file in sorted(traktor_dir.glob("*.nml")):
+                        candidates.append(nml_file)
+        candidates.append(docs / "collection.nml")
 
         seen: set[str] = set()
         found: list[str] = []

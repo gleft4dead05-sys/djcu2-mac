@@ -703,6 +703,13 @@ def _to_engine_relpath(file_path: str, lib_root: Path) -> str:
     if os.name == "nt" and norm_local.startswith("/") and not norm_local.startswith("//"):
         return posixpath.normpath(norm_local)
 
+    # Avoid POSIX os.path.relpath treating a Windows drive/UNC path as relative to cwd
+    if os.name != "nt" and (
+        norm_local.startswith("//")
+        or (len(norm_local) >= 2 and norm_local[1] == ":" and norm_local[0].isalpha())
+    ):
+        return norm_local
+
     try:
         rel = os.path.relpath(os.path.normpath(local), start=os.path.normpath(str(lib_root)))
         return rel.replace("\\", "/")

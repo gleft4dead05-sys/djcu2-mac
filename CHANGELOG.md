@@ -1,0 +1,123 @@
+# Changelog
+
+All notable changes to **DJCU2-Mac** (macOS Apple Silicon `arm64`) and its shared core engine are documented in this file.
+
+## [2.2.1-mac] / [2.2.1] - 2026-12-18 (macOS Apple Silicon Port)
+
+### Added
+- **Native macOS Apple Silicon (`arm64`) Port (`DJCU2-Mac`):**
+  - Standalone `djcu2-mac` package targeting macOS 12+ on Apple Silicon (M1/M2/M3/M4) with full feature parity across all 9 DJ ecosystems, Single-Copy Dual Rekordbox + Engine DJ USB Sync, EBU R128 Volume Normalization, 3-Band RGB DJ Waveforms, Harmonic DJ Set Designer, Music Discovery, Mashup & Transition Finder, and Automatic Update Checking.
+  - Pure-Python macOS icon generator ([generate_mac_icon.py](scripts/generate_mac_icon.py)) producing a crisp 1024x1024 dark-studio squircle `djcu2/assets/djcu2.png` and multi-resolution Apple ICNS container `djcu2/assets/djcu2.icns` (`ic07`, `ic08`, `ic09`, `ic10`) without requiring `iconutil`.
+  - Apple Silicon PyInstaller spec ([djcu2_mac.spec](packaging/djcu2_mac.spec)), GUI/CLI entry points ([entry_gui.py](packaging/entry_gui.py), [entry_cli.py](packaging/entry_cli.py)), and automated build/sign/verify script ([build_macos_arm64.sh](scripts/build_macos_arm64.sh)) producing ad-hoc signed `DJCU2-Mac.app`, drag-to-Applications `.dmg`, portable `.zip`, and `.sha256` checksums.
+  - Native `macos-14` (`arm64`) GitHub Actions CI & release workflow ([build-macos-arm64.yml](.github/workflows/build-macos-arm64.yml)) verifying `uname -m == arm64`, running `pytest -v`, building `.dmg`/`.zip`/`.sha256` artifacts, and publishing them on `v*` tags.
+  - Clean POSIX launcher ([djcu2.sh](djcu2.sh)) and macOS-tailored documentation covering default macOS DJ library locations (`~/Library/Pioneer`, `/Volumes`, `~/Music/Engine Library`, `~/Documents/Native Instruments`, `~/Music/_Serato_`, Apple Music `Library.xml`, djay Pro) and Disk Utility USB formatting guidance (FAT32 / ExFAT / HFS+ vs APFS & NTFS).
+
+---
+
+## [2.2.1] - 2026-12-18
+
+### Fixed
+- **GitHub API 403 Rate-Limit Bypass in Auto-Updater ([updater.py](djcu2/core/updater.py)):**
+  - Switched unauthenticated public update checks to GitHub's un-rate-limited `releases.atom` feed + `/releases/expanded_assets/<tag>` resolver (`source = "github_releases_feed"`), avoiding the 60 req/hr unauthenticated `api.github.com` HTTP 403 quota on shared/VPN IPs while preserving release notes, pre-release filtering, and `.zip`/`.sha256` asset downloads.
+  - Added automatic fallback to the Atom feed if REST API checks return HTTP `403` or `429`.
+
+### Changed
+- Expanded automated test suite to **177 passing tests** (adding Atom feed & HTTP 403 fallback tests in [test_updater.py](tests/test_updater.py)).
+
+---
+
+## [2.2.0] - 2026-12-18
+
+### Added
+- **Mixed In Key-Style Mashup & Transition Finder:**
+  - Core harmonic engine ([mashup_finder.py](djcu2/core/mashup_finder.py)) featuring exact Circle of Fifths semitone transpose (`±1` / `±2` semitones), **Natural Vinyl Pitch-Lock** detection (Key Lock OFF BPM pitch shifts landing within `0.35` semitones of an exact or relative Camelot lock), Half/Double-Time BPM matching, Acapella/Vocal + Instrumental/Club Mix role detection, all 8 Mixed In Key transition techniques (*Perfect Match*, *Smooth Flow ±1*, *Mood Switch*, *Energy Boost +2*, *Semitone Lift +7*, *Diagonal Pivot*, *Half/Double Bridge*, *Creative Cut*), cue-aware Mix-Out / Mix-In phrase blueprints, and Markdown/CSV exporters.
+  - Simultaneous dual-deck **Mashup Audition** (`SetAudioPreviewController.preview_mashup`) and real-time equal-power crossfader (`set_mashup_balance`) in [audio_preview.py](djcu2/gui/audio_preview.py).
+  - Dedicated **Tab 4: `Mashup & Transitions`** ([mashup_panel.py](djcu2/gui/mashup_panel.py)) with Mashup & Transition modes, Seed Track & Playlist scoping, smart harmonic/BPM/role/technique/energy filters, side-by-side Deck A & Deck B **3-Band RGB `WaveformWidget`** cards, live Mix Blueprint inspector, live Mashup & Transition audition transport, right-click **"Find Mashups / Transitions"** from Library Converter, and **Send Pair to Set Designer** (`append_transition_pair`).
+  - CLI `djcu2 mashup` and `djcu2 transitions` subcommands (`--demo`, `--from`, `--source`, `--playlist`, `--seed`, `--min-score`, `--max-bpm-pct`, `--max-transpose`, `--role`, `--technique`, `--energy`, `--export-md`, `--export-csv`, `--json`).
+
+### Fixed
+- **Large-Library OOM Crash & Memory Optimization:**
+  - Replaced `O(N²)` `seen_pairs`/`seen_directed` sets and unbounded candidate lists in `find_mashups()` and `find_transitions()` with Camelot-bucketed Top-K min-heap search (`_TopKPairHeap`), disjoint BPM interval merging, and allocation-free numeric pre-scoring — cutting dense 5,000-track scans from ~4.7 GB OOM to **1.40 MB / 0.62s** for mashups and **1.01 MB / 0.34s** for transitions.
+  - Added `AUTO_SEARCH_MAX_TRACKS = 500` guard in `MashupTransitionPanel.set_library()` so loading large libraries skips automatic all-pairs scanning until requested.
+  - Added a 50 MB raw-PCM size guard in [waveform.py](djcu2/core/waveform.py) so oversized `.wav` files safely fall back to downsampled `11025 Hz` mono FFmpeg decoding.
+
+### Changed
+- Expanded automated test suite to **175 passing tests** (adding 20 unit, 5,000-track memory/speed, CLI, and GUI Mashup & Transition tests).
+
+### Screenshots
+
+#### Mashup & Transitions Finder with Dual-Deck RGB Waveforms
+![Mashup & Transitions Finder with Dual-Deck RGB Waveforms](docs/screenshots/mashup-transitions-finder.png)
+
+---
+
+## [2.1.0] - 2026-12-18
+
+### Added
+- **3-Band RGB DJ Waveforms:**
+  - New core waveform engine ([waveform.py](djcu2/core/waveform.py)) supporting instant decoding of stored Rekordbox/Engine DJ RGB overview waveforms (`waveform_overview_rgb_b64`, `waveform_overview_rgb`, `engine_overview_waveform`), fast stdlib 16-bit PCM `.wav` analysis, and universal audio decoding (`.mp3`, `.flac`, `.m4a`, `.aiff`, `.ogg`, `.aac`) via bundled FFmpeg (`imageio-ffmpeg`).
+  - Splits audio into normalized Low (<250 Hz), Mid (250–2200 Hz), and High (>2200 Hz) bands with a thread-safe 256-entry LRU cache and asynchronous `WaveformWorker(QThread)` loading.
+  - Interactive `WaveformWidget` ([waveform_widget.py](djcu2/gui/waveform_widget.py)) with **3-Band RGB**, **Classic Blue**, and **Neon Spectrum** color modes, click/drag scrubbing, playhead cursor, beatgrid lines, loop spans, Hot Cue / Memory Cue flags, and Mix-In (`IN`) / Mix-Out (`OUT`) markers.
+  - Integrated into the **Library Converter** `CueTimelineWidget` inspector and the shared `AudioPreviewBar` across **Set Designer** and **Music Discovery**.
+- **DJ Set Designer:**
+  - Camelot harmonic compatibility scoring (same key, ±1 adjacent, relative major/minor, diagonal, energy boost/drop, clash detection), BPM stretch/half-time/double-time checks, and 5 target energy curve presets (*Warmup -> Peak -> Cooldown*, *Rising Warmup*, *Peak-Time Club*, *Rollercoaster*, *Chill Lounge*).
+  - **Auto-Design Set** & **Smart Reorder**, **Compatible Next Tracks** live pool filtering, interactive **Set Flow Timeline**, and **Mix-In / Mix-Out** cue assignment with transition overlap & style controls.
+  - **Playlist-Anchored Set Design:** **Load As-Is** or **Design Around** an existing playlist (preserve order, harmonic reorder, or expand with smooth bridge tracks from your full library).
+  - **Write New Playlist to DJ Apps:** Safely merge designed sets into existing Rekordbox XML/USB, Engine DJ, Traktor, Serato, VirtualDJ, djay Pro, iTunes XML, or DJCU Archive targets with automatic backups, optional embedded Mix-In/Mix-Out cues, and a live **Export Status Bar** with `View Report`.
+  - Dual-deck `QtMultimedia` audio & crossfade transition preview, JSON set save/load, M3U8 & HTML/Markdown set sheet exports, and `djcu2 set` CLI subcommands (`design`, `analyze`, `write`, `export`).
+- **Music Discovery:**
+  - **Local Crate Digging** (*Similar in My Library*, *Hidden Gems* with low play counts) and **Untracked Folder Scanner** (reading ID3/FLAC/MP4/Ogg tags via `mutagen` while excluding tracks already in your library).
+  - **Zero-Key Online Discovery:** Queries Deezer & Apple/iTunes Search APIs with harmonic/BPM matching, 30-second streaming previews inside the `AudioPreviewBar`, and store search links (Beatport, Bandcamp, Traxsource, Juno Download, Discogs).
+  - Persistent **Crate Wishlist** (`%LOCALAPPDATA%\DJCU2-Win\wishlist.json`) with JSON save/load and Markdown/CSV exports, plus one-click **Discover Similar** and **Add to Set Designer** handoffs.
+- **Automatic Update Checker & Verified Downloads:**
+  - Core update engine ([updater.py](djcu2/core/updater.py)) with SemVer comparison, GitHub Releases API checks (with `/tags` 404 fallback, custom manifest URL override via `DJCU2_UPDATE_URL`, and optional `DJCU2_GITHUB_TOKEN` auth), and persistent preferences under `%LOCALAPPDATA%\DJCU2-Win\update_settings.json`.
+  - Non-blocking background startup check (`UpdateCheckWorker`), dismissible top `UpdateBannerWidget`, tab-bar `Check Updates` button & version badge, and `UpdateDialog` ([update_dialog.py](djcu2/gui/update_dialog.py)) with release notes, check-frequency & pre-release settings, skip-version support, and SHA-256 verified in-app asset downloads (`UpdateDownloadWorker`).
+  - CLI `djcu2 update` subcommand (`--prerelease`, `--download`, `--auto-check on|off`, `--json`).
+
+### Changed
+- Updated `AudioPreviewBar` cue layout to flush cleared placeholder labels immediately and prevent cue pill horizontal overlap.
+- Updated `packaging/djcu2.spec` to include `PySide6.QtMultimedia` for audio preview playback in frozen builds.
+- Expanded automated test suite to **155 passing tests** across core adapters, USB sync, loudness, Set Designer, Music Discovery, waveforms, auto-updater, and offscreen PySide6 GUI workflows.
+
+### Screenshots
+
+#### Library Converter & 3-Band RGB Waveform Inspector
+![Library Converter with 3-Band RGB Waveform Inspector](docs/screenshots/library-converter-waveforms.png)
+
+#### Set Designer, Energy Timeline & Audio Preview Waveform
+![Set Designer with Energy Curve and Waveform Preview](docs/screenshots/set-designer-waveforms.png)
+
+#### Music Discovery & Crate Wishlist
+![Music Discovery Tab with Crate Wishlist and Waveform Preview](docs/screenshots/music-discovery.png)
+
+#### Dual Rekordbox + Engine DJ USB Sync
+![Dual Rekordbox + Engine DJ Single-Copy USB Sync](docs/screenshots/dual-usb-sync.png)
+
+---
+
+## [2.0.0] - 2026-12-15
+
+### Added
+- **9 DJ Ecosystems Supported (Read & Write):**
+  - `rekordbox_xml` (Pioneer Rekordbox XML)
+  - `rekordbox_usb` (Pioneer Rekordbox USB `PIONEER/rekordbox/export.pdb` + `USBANLZ`)
+  - `traktor_nml` (Native Instruments Traktor NML)
+  - `serato` (Serato DJ `_Serato_` `database V2`, `Subcrates`, Markers2/BeatGrid audio tags)
+  - `virtualdj` (VirtualDJ `database.xml`, `.vdjfolder`, `.m3u`)
+  - `engine_dj` (Denon Engine DJ `Database2/m.db`)
+  - `djay_pro` (Algoriddim djay Pro SQLite & JSON)
+  - `itunes_xml` (Apple Music / iTunes Library XML)
+  - `djcu_archive` (Portable `.djcu` ZIP Archive)
+- **Single-Copy Dual Rekordbox + Engine DJ USB Sync:**
+  - Modes: `dual_from_source`, `add_engine_to_rekordbox_usb`, and `add_rekordbox_to_engine_usb`.
+  - Shares one copy of each track under `<USB_ROOT>/Contents/<Artist>/<Album>/<Filename>`, cutting audio footprint in half.
+  - Strictly enforces read-only access on source USB databases (`PIONEER/` or `Engine Library/`) and filters Engine DJ stem tracks during conversion.
+  - Pioneer `export.pdb` DeviceSQL pagination and `USBANLZ` waveform generation (`PWAV`, `PWV2`, `PWV3`, `PWV4`, `PWV5`).
+- **Cross-Format Playlist Order Parity:** Preserves hierarchical folder trees, sibling playlist order, and track order across every ecosystem.
+- **EBU R128 Volume Normalization:**
+  - Supports non-destructive loudness/autogain metadata parity (`--normalize metadata`), two-pass linear EBU R128 `loudnorm` audio normalization on copied/USB audio (`--normalize audio`), or both (`--normalize both`).
+  - Defaults to `-9.0 LUFS` integrated loudness and `-1.0 dBTP` true peak ceiling (configurable in both GUI and CLI), plus optional ReplayGain 2.0 / `DJCU2_*` audio tags (`--write-replaygain-tags`).
+  - Uses bundled `imageio-ffmpeg` binary so no external FFmpeg installation is required; strictly prevents overwriting source audio files.
+- **Safety, Backups & Standalone Distribution:**
+  - Timestamped automatic backups saved under `%LOCALAPPDATA%\DJCU2-Win\backups` before modifying target libraries.
+  - Standalone Windows x64 portable bundle (`DJCU2-Win.exe` + `djcu2-cli.exe` + `_internal\`) with shortcut helper (`Create-Shortcuts.ps1`) and Inno Setup script (`packaging\djcu2.iss`).

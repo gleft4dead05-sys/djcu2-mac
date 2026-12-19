@@ -1,0 +1,79 @@
+name: Build macOS Apple Silicon (arm64)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-arm64:
+    name: macOS Apple Silicon (arm64) Test & Package
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Assert Apple Silicon arm64 runner
+        run: |
+          ARCH="$(uname -m)"
+          echo "Host architecture: ${ARCH}"
+          if [[ "${ARCH}" != "arm64" ]]; then
+            echo "ERROR: Expected arm64 runner, got ${ARCH}" >&2
+            exit 1
+          fi
+
+      - name: Set up native arm64 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: "arm64"
+
+      - name: Verify Python architecture
+        run: |
+          python3 -c "import platform, sys; arch = platform.machine(); print(sys.executable, arch); assert arch == 'arm64', f'Expected arm64 Python, got {arch}'"
+
+      - name: Install dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r requirements.txt pytest pyinstaller
+          python3 -m pip install -e . --no-build-isolation --no-deps
+
+      - name: Run automated test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          pytest -v
+
+      - name: Build DJCU2-Mac.app, DMG, ZIP, and SHA-256 checksums
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          bash scripts/build_macos_arm64.sh
+
+      - name: Upload macOS arm64 release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DJCU2-Mac-macos-arm64
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+
+      - name: Attach artifacts to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.sha256
